@@ -60,8 +60,12 @@ import { spawn } from 'node:child_process';
 const argv = process.argv.slice(2);
 if (process.env.FAKE_AGY_CWD_FILE) fs.writeFileSync(process.env.FAKE_AGY_CWD_FILE, process.cwd());
 
+const argvFile = process.env.FAKE_AGY_ARGV_FILE;
 if (argv.includes('--version')) {
-  process.stdout.write('1.1.13-fake\n');
+  if (argvFile && process.env.FAKE_AGY_RECORD_VERSION) {
+    try { fs.appendFileSync(argvFile, JSON.stringify(argv) + '\n'); } catch {}
+  }
+  process.stdout.write((process.env.FAKE_AGY_VERSION ?? '1.1.13-fake') + '\n');
   process.exit(0);
 }
 
@@ -98,7 +102,6 @@ if (logIndex >= 0 && !argv.includes('-p')) {
   process.exit(0);
 }
 
-const argvFile = process.env.FAKE_AGY_ARGV_FILE;
 if (argvFile) {
   try {
     fs.appendFileSync(argvFile, JSON.stringify(argv) + '\n');
@@ -235,6 +238,7 @@ if (unavailableHit) {
   payload.error = 'Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-3.8-flash-low on the server)';
   if (!withConversation) delete payload.conversation_id;
 }
+if (process.env.FAKE_AGY_FINISHED_REASON !== undefined) payload.finished_reason = JSON.parse(process.env.FAKE_AGY_FINISHED_REASON);
 
 if (process.env.FAKE_AGY_STDERR) process.stderr.write(process.env.FAKE_AGY_STDERR + '\n');
 await new Promise((resolve) => process.stdout.write(JSON.stringify(streaming ? { event: 'result', result: payload } : payload) + '\n', resolve));
