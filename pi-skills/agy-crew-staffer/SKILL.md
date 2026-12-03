@@ -40,7 +40,7 @@ The command returns a job id. Read `../agy-crew-jobs/SKILL.md` for result collec
 - `--prompt <text>` / `--prompt-file <path>` / `--stdin` — the task, from exactly one of these three sources. Use file/stdin for long prompts instead of shell quoting.
 - `--model <id>` or `--effort low|medium|high|xhigh` — default model is `gemini-4-hydrogen-medium`.
 - `--restricted` / `--unrestricted` — permission profile; staffer defaults to unrestricted like the other tool-using personas, `--restricted` is the opt-in hardening path.
-- `--continue` (or `--conversation <id>`), `--timeout <dur>` (default 60m, maximum 120m hard execution limit).
+- `--timeout <dur>` — default 60m, maximum 120m hard execution limit.
 - `--account auto|live|<name>` — which agy account runs the task (default `auto`, the pool). See `../agy-crew-accounts/SKILL.md`.
 
 ## Rules
@@ -50,7 +50,7 @@ The command returns a job id. Read `../agy-crew-jobs/SKILL.md` for result collec
 - A general task may legitimately edit files. The companion reports any working-tree delta with the result — inspect it (`git diff`) and confirm it is what the task asked for before building on it.
 - For errors and recovery, follow `../agy-crew-jobs/SKILL.md`.
 
-For an existing conversation, `--continue` / `--conversation <id>` inherit its recorded model and permission profile unless explicitly overridden. The unrestricted defaults above apply to new tasks.
+For an existing session, `continue --job <id>` inherits the job's persona, recorded model, and permission profile unless explicitly overridden. The unrestricted defaults above apply to new tasks.
 
 ## Host compatibility
 

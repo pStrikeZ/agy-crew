@@ -114,8 +114,7 @@ agy 还有与 `--project` 体系关联的项目级权限规则，可以将权限
 
 | 参数 | 含义 |
 | --- | --- |
-| `--conversation <id>` | 继续指定的 agy 会话 |
-| `--continue` | 继续状态记录中该模式最近一次会话 |
+| `--job <id>` | 仅用于 `continue`，按任务 ID 续跑已记录任务的会话，并沿用其原角色、模型和权限配置（后台任务和同步 `ask-...` 任务均可） |
 | `--model <id>` | 指定模型，可用 `agy models` 查看可用 ID。模型 ID 带有推理强度后缀，如 `gemini-4-hydrogen-low`；companion 也能补全模型系列名与 `hydrogen`、`neon`、`carbon` 别名，未知 ID 会在启动前报错。所有套餐都有 Hydrogen，Neon 和 Carbon 只有部分套餐有；自动选号时，账号的套餐没有所需模型就会换下一个账号 |
 | `--effort low\|medium\|high\|xhigh` | 指定推理强度，是 `gemini-4-hydrogen-<effort>` 的简写 |
 | `--restricted` / `--unrestricted` | 覆盖本次运行的权限配置；`ask` 会忽略这两个参数 |
@@ -127,7 +126,7 @@ agy 还有与 `--project` 体系关联的项目级权限规则，可以将权限
 | `--prompt-file <path>` | 从文件读取任务正文，适合较长的描述 |
 | `--stdin` | 从标准输入读取任务正文 |
 
-每次任务只能选择 `--prompt`、`--prompt-file` 和 `--stdin` 中的一个来源。同步或后台执行由模式决定，没有单独的切换参数。
+每次任务只能选择 `--prompt`、`--prompt-file` 和 `--stdin` 中的一个来源。续跑请使用 `continue --job <id>`；旧写法（不带 `--job` 的 `continue`、`<mode> --continue` 和 `--conversation <id>`）已弃用，目前仍可使用但会在标准错误输出弃用警告并提示对应的 `continue --job <id>` 命令，后续版本将移除。同步或后台执行由模式决定，没有单独的切换参数。
 
 ## 任务正文
 
@@ -210,11 +209,11 @@ review --prompt "Review the patch at /tmp/change.patch"
 
 `cancel <id>` 会先记录取消请求，等 worker 保存取消报告并将任务状态设为 `canceled` 后才返回成功。它会保留已经崩溃的任务的诊断信息，也不会仅凭保存的 PID 就向一个未经身份核实的进程发送信号。缺少取消通道的旧任务会明确报错。取消命令报错时，应检查任务和日志，不能据此认定执行已经停止。中断 `wait` 只会结束等待，不会取消后台任务。
 
-需要继续已有会话时，使用 `continue --job <id> --prompt "..."`。它会沿用所选任务的模式、模型和权限配置，创建一个关联的新任务。也可以用 `--conversation <id>` 选择已记录的会话。显式指定模型或权限参数时，会覆盖继承的值。
+需要继续已有会话时，使用 `continue --job <id> --prompt "..."`。它会沿用所选任务的模式、模型和权限配置，创建一个关联的新任务；同步 `ask` 运行也会登记为 `ask-...` 任务，用 `continue --job <id>` 续跑时仍在前台同步执行并登记新的 `ask-...` 任务 ID。显式指定模型或权限参数时，会覆盖继承的值。不带 ID 调用 `wait`、`result`、`observe` 和 `inspect` 时会跳过同步 `ask` 任务，优先选择最近的后台任务（仅存在 `ask` 任务时才回退到它）。旧的续跑写法（`continue --conversation <id>`、不带 `--job` 的 `continue`、`<mode> --continue`、`<mode> --conversation <id>`）已弃用，仍兼容但会在标准错误打印弃用警告并指出对应的 `continue --job <id>` 命令，将在后续版本移除。
 
 `restart <id>` 会用原任务和配置重新开始，但不复用原会话。新任务会重新生成当前工作区的上下文。对于旧版本保存的任务规格，companion 会将其中的旧快照标记为历史信息，再追加当前上下文。
 
-继续或重启前，应先用 `git status` 和 `git diff` 检查上一次执行留下的修改。你可以从同一 Git 工作树（worktree）的根目录或任意子目录发起恢复，任务实际执行时会回到原工作目录。通用 `continue` 命令遇到未登记的会话 ID 会报错，不会搜索其他工作树或启动 AGY。如果目标会话对应的任务仍在运行（无论是通用 `continue`，还是某个模式的 `--continue`/`--conversation`），companion 会以退出码 1 拒绝，并返回该任务的 ID 和状态；后续指令不会排队，需要先等待或取消。
+继续或重启前，应先用 `git status` 和 `git diff` 检查上一次执行留下的修改。你可以从同一 Git 工作树（worktree）的根目录或任意子目录发起恢复，任务实际执行时会回到原工作目录。`continue` 遇到未知任务 ID 或未登记的会话 ID 会报错，不会搜索其他工作树或启动 AGY。如果目标会话对应的任务仍在运行，companion 会以退出码 1 拒绝，并返回该任务的 ID 和状态；后续指令不会排队，需要先等待或取消。
 
 恢复会创建新任务，保留原任务的最终记录，并重新获得默认 60 分钟的执行时限；也可以用 `--timeout` 指定其他时长。恢复信息提供 `requires_user_confirmation`、建议的 `suggested_timeout` 和具体续跑命令。建议超时为原时长的两倍，后台最多 120 分钟；已到上限时应缩小任务。主 agent 必须询问你是否继续或停下查看工作区，得到明确确认后才执行。companion 不会自动重试或续跑。前台 `ask` 的历史会话配置也按会话 ID 保存，不会因后续任务覆盖而丢失。
 

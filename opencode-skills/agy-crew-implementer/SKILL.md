@@ -41,7 +41,7 @@ The command returns a job id. Read `../agy-crew-jobs/SKILL.md` for result collec
 ## Flags (all optional)
 
 - `--restricted` / `--unrestricted` — permission profile. implement defaults to unrestricted, so it works out of the box with no setup. `--restricted` is the opt-in hardening path: agy may then only use allowlisted tools, so it can usually only propose rather than edit, and it needs the setup flow's evidence-gathering allowlist to be useful.
-- `--continue` (or `--conversation <id>`), `--model <id>` / `--effort low|medium|high|xhigh` (default `gemini-4-hydrogen-high`), `--timeout <dur>` (default 60m, maximum 120m hard execution limit), `--account auto|live|<name>` (default `auto`, the pool; see `../agy-crew-accounts/SKILL.md`).
+- `--model <id>` / `--effort low|medium|high|xhigh` (default `gemini-4-hydrogen-high`), `--timeout <dur>` (default 60m, maximum 120m hard execution limit), `--account auto|live|<name>` (default `auto`, the pool; see `../agy-crew-accounts/SKILL.md`).
 - `--prompt <text>` / `--prompt-file <path>` / `--stdin` — the task, from exactly one of these three sources. Use file/stdin for long prompts.
 
 ## Rules
@@ -52,7 +52,7 @@ The command returns a job id. Read `../agy-crew-jobs/SKILL.md` for result collec
 - Never commit agy's changes yourself unless the user explicitly asks you, the host agent, to do it.
 - For errors and recovery, follow `../agy-crew-jobs/SKILL.md`.
 
-For an existing conversation, `--continue` / `--conversation <id>` inherit its recorded model and permission profile unless explicitly overridden. The unrestricted defaults above apply to new tasks.
+For an existing session, `continue --job <id>` inherits the job's persona, recorded model, and permission profile unless explicitly overridden. The unrestricted defaults above apply to new tasks.
 
 ## Host compatibility
 

@@ -119,9 +119,11 @@ export function jobResultFile(sb, jobId) {
 
 /** The `job id: <id>` printed by a background dispatch, or `job=<id>` / `"job_id"` on stderr for foreground ask. */
 export function jobIdOf(text) {
-  const m = /job id:\s*(\S+)|\bjob=([a-z]+-[a-z0-9-]+)|"job_id":\s*"([^"]+)"|continue --job\s+([a-z]+-[a-z0-9-]+)/i.exec(text);
-  if (!m) throw new Error(`no job id in output:\n${text}`);
-  return m[1] || m[2] || m[3] || m[4];
+  for (const re of [/job id:\s*(\S+)/, /\bjob=([a-z]+-[a-z0-9-]+)/i, /"job_id":\s*"([^"]+)"/, /continue --job\s+([a-z]+-[a-z0-9-]+)/i]) {
+    const m = re.exec(text);
+    if (m) return m[1];
+  }
+  throw new Error(`no job id in output:\n${text}`);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

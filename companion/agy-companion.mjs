@@ -961,7 +961,12 @@ function refuseRunningFollowUp(state, conversation, jobId = null) {
     `Collect it with \`wait ${active.id}\` and continue afterwards, or \`cancel ${active.id}\` first for an immediate change of direction.`);
 }
 
-// run (research / review / implement / continue)
+function warnDeprecatedContinuation(selector, jobId = null) {
+  const replacement = jobId ? `continue --job ${jobId} --prompt "..."` : 'continue --job <id> --prompt "..."';
+  process.stderr.write(`${PRODUCT} warning: ${selector} is deprecated and will be removed in a later release; use \`${replacement}\` instead.\n`);
+}
+
+// run (staffer / research / review / implement / ask / continue)
 // ---------------------------------------------------------------------------
 
 const ACCOUNT_REQUEST_RE = /^(auto|live|[a-z0-9][a-z0-9._-]{0,31})$/;
@@ -1034,6 +1039,10 @@ function resolveRun(mode, opts, priorJob = null) {
   // Configuration may come from an earlier job; occupancy belongs to the
   // whole conversation, including jobs launched through another mode.
   refuseRunningFollowUp(state, conversation);
+  if (!opts._fromContinue && (opts.continue || opts.conversation)) {
+    const targetJob = prior?.id || [...(state.jobs || [])].reverse().find((j) => j.conversation_id === conversation)?.id || null;
+    warnDeprecatedContinuation(`${mode} ${opts.conversation ? '--conversation' : '--continue'}`, targetJob);
+  }
   if (prior) {
     if (!opts.model && !opts.effort && prior.model) model = prior.model;
     if (!opts.restricted && !opts.unrestricted && prior.profile) { profile = prior.profile; profileSource = 'inherited'; }
@@ -2017,8 +2026,20 @@ function enterOriginalWorkspace(cwd) {
 function cmdContinue(opts) {
   const state = loadState();
   const targetId = opts.conversation || state.last?.id;
-  const prior = opts.job ? findJob(opts.job) : [...(state.jobs || [])].reverse().find((j) => j.conversation_id === targetId)
-    || state.conversation_configs?.[targetId];
+  let prior;
+  if (opts.job) {
+    prior = (state.jobs || []).find((j) => j.id === opts.job);
+    if (!prior) {
+      const byConv = [...(state.jobs || [])].reverse().find((j) => j.conversation_id === opts.job);
+      if (byConv) {
+        die(`no job ${opts.job} in this repository (${opts.job} is the conversation ID for job ${byConv.id}; run \`continue --job ${byConv.id} --prompt "..."\` instead)`);
+      }
+      die(`no job ${opts.job} in this repository`);
+    }
+  } else {
+    prior = [...(state.jobs || [])].reverse().find((j) => j.conversation_id === targetId)
+      || state.conversation_configs?.[targetId];
+  }
   const legacyMode = Object.entries(state.conversations || {}).find(([, id]) => id === targetId)?.[0];
   const mode = prior?.mode || legacyMode || (state.last?.id === targetId ? state.last?.mode : null);
   const conversation = prior?.conversation_id || targetId;
@@ -2026,10 +2047,15 @@ function cmdContinue(opts) {
   if (!mode || !conversation) die(`no previous ${PRODUCT} conversation recorded in this repository for this target; use restart <job-id> when no conversation is available`);
   if (opts.job && opts.conversation && opts.conversation !== prior.conversation_id) die('--job and --conversation identify different conversations');
   if (opts.job && !prior.conversation_id) die('this job has no known conversation; use restart <job-id>');
+  if (!opts.job) {
+    warnDeprecatedContinuation(opts.conversation ? 'continue --conversation' : 'bare continue without --job', prior?.id || null);
+  } else if (opts.conversation) {
+    warnDeprecatedContinuation('--conversation with continue --job', prior.id);
+  }
   const task = taskText(opts);
   if (!task) die('continue needs follow-up text');
   enterOriginalWorkspace(prior?.cwd);
-  const resolved = resolveRun(mode, { ...opts, conversation }, prior);
+  const resolved = resolveRun(mode, { ...opts, conversation, _fromContinue: true }, prior);
   const workspace = mode === 'implement' ? dirtyWorkspacePrompt() : '';
   const prompt = `${workspace ? `${workspace}\n\n` : ''}Follow-up in the same conversation:\n\n${task}`;
   let json = opts.json;
@@ -2274,8 +2300,7 @@ usage: ${PRODUCT} <command> [flags]
 Run a task in the current repository
   staffer | research | review | implement   task with tools (unrestricted by default)
   ask                                       one-shot question, no tools
-  continue [--job <id> | --conversation <id>]
-                                            follow up on an earlier conversation
+  continue --job <id>                       follow up on an earlier job
   restart <job>                             rerun a job from its stored spec
   Task text comes from exactly one of --prompt <text>, --prompt-file <path>, --stdin.
   Flags: --model <id> --effort <low|medium|high|xhigh> --timeout <dur> --account <auto|live|name>

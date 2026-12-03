@@ -15,7 +15,7 @@ const MODES = ['staffer', 'research', 'review', 'implement', 'ask'];
 const COMMANDS = {
   staffer: { flags: TASK_FLAGS }, research: { flags: TASK_FLAGS }, review: { flags: TASK_FLAGS },
   implement: { flags: TASK_FLAGS }, ask: { flags: TASK_FLAGS },
-  continue: { flags: [...TASK_FLAGS, '--job', '--conversation'] },
+  continue: { flags: [...TASK_FLAGS, '--job'] },
   restart: { args: ['job'], flags: ['--account', '--timeout', '--json'] },
   observe: { args: ['job'], flags: ['--json'] },
   inspect: { args: ['job'], flags: ['--plain', '--no-follow', '--no-color', '--no-mouse', '--here'] },

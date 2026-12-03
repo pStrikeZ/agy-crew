@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Delegate a coding task to Google's Antigravity CLI (agy staffer, fast Gemini), which edits the working tree directly and can perform explicitly requested Git delivery. Use when the user says /agy-crew:implementer, "have agy fix/build X", or wants to hand a well-scoped coding task to the agy staffer instead of doing it in the host model.
-argument-hint: '[--continue] [--restricted|--unrestricted] [--model <id>|--effort low|medium|high|xhigh] [--prompt-file <path>|--stdin] "task description"'
+argument-hint: '[--restricted|--unrestricted] [--model <id>|--effort low|medium|high|xhigh] [--prompt-file <path>|--stdin] "task description"'
 allowed-tools: Read, Glob, Grep, Bash(node:*), Bash(git:*), Bash(gh:*)
 ---
 
@@ -41,7 +41,7 @@ The command returns a job id. Read `../jobs/SKILL.md` for result collection and 
 ## Flags (all optional)
 
 - `--restricted` / `--unrestricted` — permission profile. implement defaults to unrestricted, so it works out of the box with no setup. `--restricted` is the opt-in hardening path: agy may then only use allowlisted tools, so it can usually only propose rather than edit, and it needs the setup flow's evidence-gathering allowlist to be useful.
-- `--continue` (or `--conversation <id>`), `--model <id>` / `--effort low|medium|high|xhigh` (default `gemini-4-hydrogen-high`), `--timeout <dur>` (default 60m, maximum 120m hard execution limit), `--account auto|live|<name>` (default `auto`, the pool; see `../accounts/SKILL.md`).
+- `--model <id>` / `--effort low|medium|high|xhigh` (default `gemini-4-hydrogen-high`), `--timeout <dur>` (default 60m, maximum 120m hard execution limit), `--account auto|live|<name>` (default `auto`, the pool; see `../accounts/SKILL.md`).
 - `--prompt <text>` / `--prompt-file <path>` / `--stdin` — the task, from exactly one of these three sources. Use file/stdin for long prompts.
 
 ## Rules
@@ -52,4 +52,4 @@ The command returns a job id. Read `../jobs/SKILL.md` for result collection and 
 - Never commit agy's changes yourself unless the user explicitly asks you, the host agent, to do it.
 - For errors and recovery, follow `../jobs/SKILL.md`.
 
-For an existing conversation, `--continue` / `--conversation <id>` inherit its recorded model and permission profile unless explicitly overridden. The unrestricted defaults above apply to new tasks.
+For an existing session, `continue --job <id>` inherits the job's persona, recorded model, and permission profile unless explicitly overridden. The unrestricted defaults above apply to new tasks.

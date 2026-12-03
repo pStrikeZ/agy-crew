@@ -154,3 +154,32 @@ test('synchronous ask records a job ID, supports continue --job, and does not hi
   assert.equal(record2.events_file, null);
   assert.equal(record2.progress_file, null);
 });
+
+test('legacy continuation selectors still work but emit a one-line deprecation warning naming continue --job', () => {
+  const sb = sandbox('legacy-continuation-warnings');
+  const ask = run(sb, ['ask', '--prompt', 'seed'], { FAKE_AGY_CONVERSATION_ID: 'conv-seed' });
+  assert.equal(ask.code, 0, ask.stderr);
+  let latestJob = jobIdOf(ask.stderr);
+
+  const cases = [
+    ['continue', '--conversation', 'conv-seed', '--prompt', 'via continue --conversation'],
+    ['continue', '--prompt', 'via bare continue'],
+    ['ask', '--continue', '--prompt', 'via mode --continue'],
+    ['ask', '--conversation', 'conv-seed', '--prompt', 'via mode --conversation'],
+  ];
+  for (const args of cases) {
+    const res = run(sb, args, { FAKE_AGY_CONVERSATION_ID: 'conv-seed' });
+    assert.equal(res.code, 0, `${args.join(' ')}: ${res.stderr}`);
+    const warnings = res.stderr.split('\n').filter(l => l.includes('is deprecated and will be removed in a later release'));
+    assert.equal(warnings.length, 1, `expected exactly one deprecation warning for ${args.join(' ')}, got:\n${res.stderr}`);
+    assert.match(warnings[0], new RegExp(`continue --job ${latestJob} --prompt`));
+    latestJob = jobIdOf(res.stderr);
+  }
+
+  // Passing a conversation ID to --job gives a migration hint without launching agy.
+  const callsBefore = agyCalls(sb).length;
+  const wrongId = run(sb, ['continue', '--job', 'conv-seed', '--prompt', 'wrong id']);
+  assert.equal(wrongId.code, 1);
+  assert.match(wrongId.stderr, new RegExp(`conv-seed is the conversation ID for job ${latestJob}; run \`continue --job ${latestJob} --prompt`));
+  assert.equal(agyCalls(sb).length, callsBefore);
+});

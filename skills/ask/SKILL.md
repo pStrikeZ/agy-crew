@@ -1,7 +1,7 @@
 ---
 name: ask
 description: Ask Google's Antigravity CLI (agy staffer, fast Gemini) a cheap one-shot question - the fast zero-tool mode and the post-install smoke test. Use when the user says /agy-crew:ask, "ask agy", "quick second opinion from agy", or right after installing to verify the plugin works.
-argument-hint: '[--continue] [--model <id>|--effort low|medium|high|xhigh] [--timeout <dur>] "question"'
+argument-hint: '[--model <id>|--effort low|medium|high|xhigh] [--timeout <dur>] "question"'
 allowed-tools: Bash(node:*)
 ---
 
@@ -9,7 +9,7 @@ allowed-tools: Bash(node:*)
 
 The quick mode: one question in, one answer out, ~3 seconds on the default `gemini-4-hydrogen-low`. Zero tools by design (restricted profile, question-only prompt), so it needs no setup and works on a fresh install — run it first as the smoke test: `ask --prompt "reply with OK"`.
 
-ask is the only persona that runs in the foreground: the call blocks and the answer comes back on stdout. staffer, researcher, reviewer, and implementer instead return a background job id (see the jobs skill, `../jobs/SKILL.md`).
+ask is the only persona that runs in the foreground: the call blocks, records an `ask-...` job ID (emitted on stderr as `job=ask-...` and listed by `status`), and returns the answer on stdout. staffer, researcher, reviewer, and implementer instead return a background job id (see the jobs skill, `../jobs/SKILL.md`).
 
 <!-- BEGIN SHARED PERSONA RULES -->
 <!-- Generated from templates/persona-skill-rules.md; run npm run generate:skills. Do not edit this block. -->
@@ -32,9 +32,10 @@ node "<skill-dir>/../../companion/agy-companion.mjs" ask [flags] --prompt "quest
 ## Flags (all optional)
 
 - `--prompt <text>` / `--prompt-file <path>` / `--stdin` — the question, from exactly one of these three sources. Use file/stdin for a long question.
-- `--continue` — reuse the last ask conversation; `--conversation <id>` targets a specific one.
 - `--model <id>` or `--effort low|medium|high|xhigh` — default model is `gemini-4-hydrogen-low`.
 - `--timeout <dur>` — default 2m.
+
+For a follow-up to an earlier `ask` run, use `continue --job <id> --prompt "question"` with the `ask-...` job ID recorded on stderr (or listed by `status`). A continued `ask` job stays synchronous in the foreground. Legacy `--continue` / `--conversation` flags are deprecated.
 
 ask is always restricted (it is tool-free, so there is nothing to unrestrict); `--unrestricted` is ignored with a note on stderr. That is fixed for ask alone — the tool-using personas default to unrestricted, where `--restricted` is an opt-in hardening flag. Execution style is likewise fixed per mode and no flag changes it.
 

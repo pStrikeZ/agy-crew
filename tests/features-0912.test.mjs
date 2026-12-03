@@ -120,6 +120,8 @@ test('completion: job ids come from this repository, scripts print for every she
   assert.deepEqual(complete(sb, 'inspect', ''), ['review-bbb-2', 'research-aaa-1'], 'newest first');
   assert.deepEqual(complete(sb, 'result', 'research'), ['research-aaa-1']);
   assert.deepEqual(complete(sb, 'continue', '--job', 'rev'), ['review-bbb-2']);
+  assert.ok(complete(sb, 'continue', '--').includes('--job'));
+  assert.ok(!complete(sb, 'continue', '--').includes('--conversation'));
   for (const shell of ['bash', 'zsh', 'fish', 'powershell', 'pwsh']) {
     const r = run(sb, ['completion', shell]);
     assert.equal(r.code, 0, r.stderr);
