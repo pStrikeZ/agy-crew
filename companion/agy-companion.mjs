@@ -761,7 +761,7 @@ function unsupportedCliHint(text, version) {
   const format = /(?:invalid|unsupported|unknown)[^\n]{0,60}(?:output.format|stream-json)|(?:output.format|stream-json)[^\n]{0,60}(?:not supported|unsupported|invalid)/i;
   if (!flag.test(text || '') && !format.test(text || '')) return null;
   const detected = version === undefined ? queryAgyVersion() : version;
-  return `AGY CLI compatibility error (installed version: ${detected || 'unknown'}): the CLI rejected an option or output format used by ${PRODUCT}. Run \`agy update\`, then verify with \`agy --version\`; version 1.4.11 or newer is recommended. Updating the plugin alone does not update the AGY binary. Original CLI diagnostics are retained above.`;
+  return `AGY CLI compatibility error (installed version: ${detected || 'unknown'}): the CLI rejected an option or output format used by ${PRODUCT}. Update agy (\`agy update\`, or your package manager if agy came from a package), then verify with \`agy --version\`; version 1.4.11 or newer is recommended. Updating the plugin alone does not update the AGY binary. Original CLI diagnostics are retained above.`;
 }
 
 function agyArgs({ prompt, model, timeout, conversation, unrestricted, jsonSchema, workspace }, format) {

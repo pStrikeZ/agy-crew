@@ -202,6 +202,10 @@ review --prompt "Review the patch at /tmp/change.patch"
 
 到达执行上限时，worker 会停止运行并清理相关进程。如果清理前已经收到回答文本，就交付文本并附上警告，由主 agent 判断任务是否完成；如果没有回答或回答为空，任务以 `reason=hard_timeout` 结束。AGY 的显式 TIMEOUT 状态或精确的 `ERROR` / `timeout waiting for response` 错误对应 `reason=response_timeout`；其他工具、网络、认证或配额错误保留原错误分类。已知会话 ID 时状态为 `attention`、退出码为 `5`，否则为 `error`。报告保留最后的快照、日志、原配置以及运行前和当前的工作区状态；状态列表不能识别已修改文件上的进一步内容改动，仍需查看 diff。
 
+### 原生结果诊断
+
+新任务会在任务状态、终态 sidecar、失败诊断包和终态 `observe` JSON（受 8 KiB 上限约束，`short_error` 留在原始日志里）的 `agy` 字段下保留 agy 自己报告的结果：`exit_code`、`status`、agy 1.4.11+ 的 `finished_reason`、agy 1.2.6+ 标准错误中最近三条有界的 `AGY_ERROR` 记录（`status`、`error_code`、`code_kind`、`retryable`、`error_id`），以及 `denied_actions`，即无人值守模式下 agy 自行拒绝的工具调用。正常无警告完成时不多输出；出现原生警告或错误时，前台调用和 `wait`/`result` 会在标准错误输出 `[agy-crew] native_result: <JSON>`。带正文的 `finished_reason`（`print_timeout`、`interrupted`、`error`）按带警告交付处理并保留中间记录；没有正文时，明确的 `print_timeout` 走 `response_timeout`/`attention`，其他明确的结束原因和结构化 API 错误（如 `DEADLINE_EXCEEDED`）优先于旧的超时或参数兼容文本匹配。agy 自行拒绝工具调用后仍可能报告 `SUCCESS`、退出码 0：有正文时会警告回答可能不完整，没有正文时报错并列出被拒绝的工具。`retryable` 只供宿主参考，不会触发自动重试。如果找不到 `agy`，或 agy 在没有结构化 API 错误的情况下拒绝了参数或输出格式，companion 会查询一次 `agy --version`，并提示如何安装或更新 agy（`agy update`，若通过软件包安装则用包管理器更新）；更新 agy-crew 不会更新 agy。
+
 ### 取消与恢复
 
 `cancel <id>` 会先记录取消请求，等 worker 保存取消报告并将任务状态设为 `canceled` 后才返回成功。它会保留已经崩溃的任务的诊断信息，也不会仅凭保存的 PID 就向一个未经身份核实的进程发送信号。缺少取消通道的旧任务会明确报错。取消命令报错时，应检查任务和日志，不能据此认定执行已经停止。中断 `wait` 只会结束等待，不会取消后台任务。
