@@ -60,13 +60,15 @@ test('AGY_CREW_ACCOUNT supplies the default request and bad requests fail early'
   const viaEnv = run(sb, ['ask', '--prompt', 'hi'], withEnvFile(sb, { AGY_CREW_ACCOUNT: 'b' }));
   assert.equal(viaEnv.code, 0, viaEnv.stderr);
   assert.equal(envCalls(envFile(sb))[0].account_email, 'b@x');
+  const jobsDir = path.join(sb.repo, '.agy-crew', 'jobs');
+  const beforeBad = fs.existsSync(jobsDir) ? fs.readdirSync(jobsDir).sort() : [];
   for (const [flag, pattern] of [['Not Valid', /invalid --account/], ['ghost', /unknown account "ghost"/]]) {
     const r = run(sb, ['research', '--account', flag, '--prompt', 'x']);
     assert.equal(r.code, 1, flag);
     assert.match(r.stderr, pattern);
   }
-  const jobsDir = path.join(sb.repo, '.agy-crew', 'jobs');
-  assert.equal(fs.existsSync(jobsDir) ? fs.readdirSync(jobsDir).length : 0, 0,
+  const afterBad = fs.existsSync(jobsDir) ? fs.readdirSync(jobsDir).sort() : [];
+  assert.deepEqual(afterBad, beforeBad,
     'no background job is registered for a request that can never work');
 });
 
@@ -281,19 +283,29 @@ test('a background job that exhausts every account stops in attention with retry
   assert.deepEqual(readPool(sb).leases, []);
 });
 
-test('a foreground run that exhausts its only account exits 5 with the conversation, and 1 without one', () => {
+test('a foreground run that exhausts its only account exits 5 with attention job and --job recovery, and 1 without a conversation', () => {
   const sb = sandbox('pool-fg-quota');
   seedPool(sb, [{ name: 'a', email: 'a@x' }]);
   const withConv = run(sb, ['ask', '--prompt', 'hi'], withEnvFile(sb, { FAKE_AGY_QUOTA_EMAILS: 'a@x' }));
   assert.equal(withConv.code, 5);
   assert.match(withConv.stderr, /"reason": "quota_exhausted"/);
   assert.match(withConv.stderr, /"retry_at"/);
+  const askId = jobIdOf(withConv.stderr);
+  assert.match(askId, /^ask-/);
+  assert.match(withConv.stderr, new RegExp(`continue --job ${askId} after `));
+  const askJob = status(sb, askId);
+  assert.equal(askJob.status, 'attention');
+  assert.equal(askJob.reason, 'quota_exhausted');
+  assert.ok(askJob.retry_at);
+  assert.equal(run(sb, ['status', askId]).code, 5);
 
   const sb2 = sandbox('pool-fg-quota2');
   seedPool(sb2, [{ name: 'a', email: 'a@x' }]);
   const without = run(sb2, ['ask', '--prompt', 'hi'], withEnvFile(sb2, { FAKE_AGY_QUOTA_EMAILS: 'a@x', FAKE_AGY_QUOTA_AFTER_CONVERSATION: '0' }));
   assert.equal(without.code, 1);
   assert.match(without.stderr, /quota_exhausted/);
+  const askId2 = jobIdOf(without.stderr);
+  assert.equal(status(sb2, askId2).status, 'error');
 });
 
 const UNAVAILABLE = 'FAKE_AGY_UNAVAILABLE_EMAILS';

@@ -844,13 +844,13 @@ function isResponseTimeout(payload, native) {
  *                                    --restricted run gets the setup hint
  *                                    (unrestricted runs have no rules to fix).
  */
-function triageResult({ payload, stderr, exit, agy, env }, mode, profile, profileSource, requestedModel) {
+function triageResult({ payload, stderr, exit, agy, env }, mode, profile, profileSource, requestedModel, jobId = null) {
   const status = (payload.status || '').toUpperCase();
   const response = (payload.response || '').trim();
   const denied = agy?.denied_actions?.join(', ') || '';
   const deniedNote = denied ? `agy auto-denied tool call(s): ${denied}.` : '';
   const convNote = payload.conversation_id
-    ? `\nConversation id (you can still continue it): ${payload.conversation_id}`
+    ? `\nConversation id (you can still continue it${jobId ? ` with \`continue --job ${jobId}\`` : ''}): ${payload.conversation_id}`
     : '';
 
   // Match AGY's response deadline, not a tool/network timeout embedded in an
@@ -1254,7 +1254,7 @@ async function invokeOnce(invoke, execution) {
 function quotaFailure(resolved, opts, { message, retry_at, conversation, reason = 'quota_exhausted' }) {
   const unavailable = reason === 'upstream_unavailable';
   const when = retry_at || (unavailable ? 'the upstream recovers' : 'the account quota resets');
-  const target = opts.jobId ? `--job ${opts.jobId}` : `--conversation ${conversation}`;
+  const target = opts.jobId ? `--job ${shellArg(opts.jobId)}` : `--conversation ${conversation}`;
   const recovery = unavailable
     ? 'the upstream model had no capacity (503). If agy had not done anything yet, start the task again as a new run with a rewritten prompt' +
       `${opts.jobId ? ` (restart ${opts.jobId})` : ''} and do not use continue. ` +
@@ -1264,8 +1264,16 @@ function quotaFailure(resolved, opts, { message, retry_at, conversation, reason 
       : `start a new run after ${when}, pass --account live, or choose another model family`;
   const text = `${message}\n${recovery}`;
   if (resolved.background) throw Object.assign(new Error(text), { reason, retry_at: retry_at || null, recovery });
-  die(`${text}\n${JSON.stringify({ status: conversation ? 'attention' : 'error', reason,
-    retry_at: retry_at || null, conversation_id: conversation || null, recovery }, null, 2)}`, conversation ? 5 : 1);
+  try {
+    die(`${text}\n${JSON.stringify({ status: conversation ? 'attention' : 'error', reason,
+      job_id: opts.jobId || null,
+      retry_at: retry_at || null, conversation_id: conversation || null, recovery }, null, 2)}`, conversation ? 5 : 1);
+  } catch (died) {
+    died.reason = reason;
+    died.retry_at = retry_at || null;
+    died.recovery = recovery;
+    throw died;
+  }
 }
 
 function latestConversation(jobId) {
@@ -1368,7 +1376,7 @@ async function executeRun(resolved, prompt, opts, execution = null) {
     };
     ({ result, held } = await runWithPool(resolved, invoke, opts, execution, untouched));
     opts.agy = result.agy;
-    response = triageResult(result, resolved.mode, resolved.profile, resolved.profileSource, resolved.model);
+    response = triageResult(result, resolved.mode, resolved.profile, resolved.profileSource, resolved.model, opts.jobId);
     if (hasNativeWarnings(result.agy)) process.stderr.write(`[${PRODUCT}] native_result: ${JSON.stringify(result.agy)}\n`);
   } catch (error) {
     error.agy ||= result?.agy;
@@ -1386,12 +1394,26 @@ async function executeRun(resolved, prompt, opts, execution = null) {
       note: 'Inspect git status --short, git diff and git diff --cached. Status cannot detect further edits to already dirty files; no workspace rollback was performed.' };
     if (error.reason === 'response_timeout' && !resolved.background) {
       const conversation = result.payload.conversation_id;
-      const recovery = timeoutRecovery({ ...resolved, conversation_id: conversation });
-      die(`${error.message}\n${JSON.stringify({
-        status: conversation ? 'attention' : 'error', reason: error.reason,
-        conversation_id: conversation || null, mode: resolved.mode, model: resolved.model,
-        profile: resolved.profile, recovery, agy: error.agy,
-      }, null, 2)}`, conversation ? 5 : 1);
+      const recovery = timeoutRecovery({
+        id: opts.jobId || null,
+        mode: resolved.mode,
+        timeout: resolved.timeout,
+        conversation_id: conversation,
+        spec_file: opts.specFile || null,
+      });
+      try {
+        die(`${error.message}\n${JSON.stringify({
+          status: conversation ? 'attention' : 'error', reason: error.reason,
+          job_id: opts.jobId || null,
+          conversation_id: conversation || null, mode: resolved.mode, model: resolved.model,
+          profile: resolved.profile, recovery, agy: error.agy,
+        }, null, 2)}`, conversation ? 5 : 1);
+      } catch (died) {
+        died.reason = error.reason;
+        died.agy = error.agy;
+        died.workspace = error.workspace;
+        throw died;
+      }
     }
     throw error;
   }
@@ -1400,15 +1422,20 @@ async function executeRun(resolved, prompt, opts, execution = null) {
   opts.warnings = !!(hasNativeWarnings(result.agy) || result.stderr || result.observationWarnings?.length || result.exit !== 0 || (payload.status && payload.status.toUpperCase() !== 'SUCCESS'));
 
   // Telemetry is plumbing, not content: it goes to stderr so it never mixes
-  // into the deliverable. Foreground runs put it on the caller's stderr;
-  // background workers have stdout and stderr both wired to jobs/<id>.log, so
-  // it lands there as the job's provenance record.
-  process.stderr.write(
+  // into the deliverable. Foreground runs put it on the caller's stderr and in
+  // jobs/<id>.log; background workers have stdout and stderr both wired to
+  // jobs/<id>.log, so it lands there as the job's provenance record.
+  const followUpHint = opts.jobId ? `continue --job ${opts.jobId}` : 'continue --job <id>';
+  const telemetry =
     `[${PRODUCT}] mode=${resolved.mode} profile=${resolved.profile} model=${resolved.model}${accountTelemetry(held, resolved)} ` +
+      (opts.jobId ? `job=${opts.jobId} ` : '') +
       `agy_status=${payload.status || 'unknown'} agy_exit=${result.exit} ` +
       `duration=${payload.duration_seconds ?? '?'}s turns=${payload.num_turns ?? '?'} tokens(${fmtTokens(payload.usage)})\n` +
-      `conversation: ${payload.conversation_id || 'unknown'} (follow up with --continue)\n`
-  );
+      `conversation: ${payload.conversation_id || 'unknown'} (follow up with ${followUpHint})\n`;
+  process.stderr.write(telemetry);
+  if (!resolved.background && opts.logFile) {
+    try { fs.appendFileSync(opts.logFile, telemetry); } catch {}
+  }
 
   // Guard output is part of the body: the calling agent must act on it.
   let guard = '';
@@ -1442,14 +1469,9 @@ function preflightAccount(resolved) {
 async function dispatch(resolved, prompt, opts) {
   const mode = resolved.mode;
   preflightAccount(resolved);
-  if (!resolved.background) {
-    process.stdout.write(await executeRun(resolved, prompt, opts) + '\n');
-    return;
-  }
 
   if (implementGuardApplies(resolved)) implementDispatchWarning();
 
-  // background: write a job spec, spawn ourselves detached as _worker
   const jobId = `${mode}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
   const jobsDir = path.join(ensureStateDir(), 'jobs');
   fs.mkdirSync(jobsDir, { recursive: true });
@@ -1457,27 +1479,49 @@ async function dispatch(resolved, prompt, opts) {
   const specFile = path.join(jobsDir, `${jobId}.spec.json`);
   const resultFile = path.join(jobsDir, `${jobId}.result.md`);
 
-  // Register the job BEFORE spawning: a fast worker's own state update must
-  // find the record already present, or it gets lost in its read-modify-write.
+  // Register the job BEFORE execution: a fast worker's own state update must
+  // find the record already present, and synchronous `ask` runs also record a
+  // job ID so `continue --job <id>` works uniformly across all five personas.
   const record = {
-    id: jobId, mode, pid: null, status: 'running', cwd: process.cwd(),
+    id: jobId, mode, pid: resolved.background ? null : process.pid, status: 'running', cwd: process.cwd(),
     model: resolved.model, profile: resolved.profile, profileSource: resolved.profileSource,
     timeout: resolved.timeout, conversation_id: resolved.conversation || null,
     parent_job_id: opts.parentJobId || resolved.parentJobId || null,
     started_at: new Date().toISOString(), log_file: logFile, result_file: resultFile,
     spec_file: specFile,
-    events_file: path.join(jobsDir, `${jobId}.events.jsonl`),
-    progress_file: path.join(jobsDir, `${jobId}.progress.json`),
+    events_file: resolved.background ? path.join(jobsDir, `${jobId}.events.jsonl`) : null,
+    progress_file: resolved.background ? path.join(jobsDir, `${jobId}.progress.json`) : null,
   };
   updateState((state) => {
     // Two callers can both resolve an idle conversation. Recheck under the
     // registration lock before accepting either the job or its prompt file.
-    refuseRunningFollowUp(state, resolved.conversation);
+    refuseRunningFollowUp(state, resolved.conversation, record.parent_job_id);
     fs.writeFileSync(specFile, JSON.stringify({ resolved, prompt, prompt_source: opts.promptSource || null, opts: { json: !!opts.json }, cwd: process.cwd() }, null, 2));
     state.jobs ||= [];
     state.jobs.push(record);
   });
   fs.appendFileSync(logFile, `[${PRODUCT}] dispatch registered ${jobId} at ${record.started_at}\n`);
+
+  if (!resolved.background) {
+    const runOpts = { ...opts, jobId, logFile, specFile };
+    try {
+      const output = await executeRun(resolved, prompt, runOpts);
+      finishJob(jobId, output + '\n', { status: 'done', warnings: runOpts.warnings, ...(runOpts.agy ? { agy: runOpts.agy } : {}) });
+      process.stdout.write(output + '\n');
+      return;
+    } catch (error) {
+      const current = loadState().jobs?.find((j) => j.id === jobId);
+      if (current) {
+        const reason = error.reason || 'agy_error';
+        const status = (isTimeoutReason(reason) || isCooldownReason(reason)) && current.conversation_id ? 'attention' : 'error';
+        finishJob(jobId, (completed) => {
+          const report = { ...diagnosticPacket(completed), result_exists: true, reason: completed.reason, workspace: error.workspace };
+          return `${completed.status === 'attention' ? 'Job needs attention' : 'Job failed'}:\n${error.message}\n\n${JSON.stringify(report, null, 2)}\n`;
+        }, { status, reason, ...(error.retry_at ? { retry_at: error.retry_at } : {}), ...(error.agy ? { agy: error.agy } : {}) });
+      }
+      throw error;
+    }
+  }
 
   const logFd = fs.openSync(logFile, 'a');
   // detached on every platform: on POSIX it isolates the process group; on
@@ -1657,12 +1701,12 @@ async function cmdWait(opts) {
   // Wait silently: callers use observe for progress, not periodic liveness text.
   // Read-only lookup: the poll loop must never write state.json, or it races
   // the worker's own final read-modify-write (see liveJobStatus).
-  const findJob = () => {
+  const findTarget = () => {
     const jobs = loadState().jobs || [];
     if (id) return jobs.find((j) => j.id === id) || null;
-    return jobs.length ? jobs[jobs.length - 1] : null;
+    return [...jobs].reverse().find((j) => j.mode !== 'ask') || jobs.at(-1) || null;
   };
-  let job = findJob();
+  let job = findTarget();
   if (!job) die(id ? `no job ${id} in this repository` : `no ${PRODUCT} jobs recorded in this repository`);
 
   const POLL_MS = 200;
@@ -1670,7 +1714,7 @@ async function cmdWait(opts) {
   let status = liveJobStatus(job);
   while (status === 'running' && Date.now() - start < budget) {
     await sleepMs(Math.min(POLL_MS, budget - (Date.now() - start)));
-    job = findJob();
+    job = findTarget();
     if (!job) die(`job record disappeared from state.json`);
     status = liveJobStatus(job);
   }
@@ -1680,7 +1724,7 @@ async function cmdWait(opts) {
 
 function findJob(id) {
   const jobs = loadState().jobs || [];
-  const job = id ? jobs.find((j) => j.id === id) : jobs.at(-1);
+  const job = id ? jobs.find((j) => j.id === id) : ([...jobs].reverse().find((j) => j.mode !== 'ask') || jobs.at(-1));
   if (!job) die(id ? `no job ${id} in this repository` : `no ${PRODUCT} jobs recorded in this repository`);
   return job;
 }
@@ -1702,7 +1746,9 @@ async function cmdInspect(opts) {
   const listJobs = () => loadWorktreeJobs({ current, here: !!opts.here, onWarning });
   const pick = (id) => {
     const jobs = listJobs();
-    const job = id ? (jobs.find((j) => j.id === id && j.worktree === current) || jobs.find((j) => j.id === id)) : jobs.at(-1);
+    const job = id
+      ? (jobs.find((j) => j.id === id && j.worktree === current) || jobs.find((j) => j.id === id))
+      : ([...jobs].reverse().find((j) => j.mode !== 'ask') || jobs.at(-1));
     if (!job) die(id ? `no job ${id} in this repository${opts.here ? '' : ' or any of its worktrees'}` : `no ${PRODUCT} jobs recorded in this repository${opts.here ? '' : ' or any of its worktrees'}`);
     return job;
   };
@@ -1752,11 +1798,10 @@ function timeoutRecovery(job) {
   const previous = durationToMs(job.timeout) || durationToMs(DEFAULTS.timeout[job.mode]) || 3600000;
   const next = job.mode === 'ask' ? previous * 2 : Math.min(previous * 2, 7200000);
   const suggested = next % 60000 === 0 ? `${next / 60000}m` : `${next / 1000}s`;
-  const target = job.id ? `--job ${shellArg(job.id)}` : `--conversation ${shellArg(job.conversation_id || '')}`;
   return {
     inspect: 'git status --short; git diff; git diff --cached', spec_file: job.spec_file || null,
     requires_user_confirmation: true, suggested_timeout: suggested, at_timeout_ceiling: next <= previous,
-    continue: job.conversation_id ? `continue ${target} --timeout ${suggested} --prompt "Continue after inspecting partial workspace changes"` : null,
+    continue: job.conversation_id && job.id ? `continue --job ${shellArg(job.id)} --timeout ${suggested} --prompt "Continue after inspecting partial workspace changes"` : null,
     restart: job.id ? `restart ${shellArg(job.id)} --timeout ${suggested}` : null,
     note: job.conversation_id
       ? 'Ask the user whether to continue ' + (next <= previous ? 'with a narrower task at the 120m ceiling' : `with a larger timeout (suggested: ${suggested})`) +
@@ -1891,7 +1936,8 @@ function cmdResult(opts) {
     job = jobs.find((j) => j.id === opts._[0]);
     if (!job) die(`no job ${opts._[0]} in this repository`);
   } else {
-    job = [...jobs].reverse().find((j) => j.status !== 'running');
+    job = [...jobs].reverse().find((j) => j.status !== 'running' && j.mode !== 'ask')
+      || [...jobs].reverse().find((j) => j.status !== 'running');
     if (!job) die('no finished jobs in this repository');
   }
   if (job.status === 'running') {

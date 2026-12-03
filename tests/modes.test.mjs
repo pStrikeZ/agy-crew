@@ -43,8 +43,8 @@ describe('execution style is fixed per mode', () => {
     assert.doesNotMatch(r.stdout, /^---$/m);
 
     // stderr carries the telemetry, both lines, for the calling agent
-    assert.match(r.stderr, /\[agy-crew\] mode=ask profile=restricted model=\S+ /);
-    assert.match(r.stderr, /^conversation: conv-1 \(follow up with --continue\)$/m);
+    assert.match(r.stderr, /\[agy-crew\] mode=ask profile=restricted model=\S+ job=ask-[a-z0-9-]+ /);
+    assert.match(r.stderr, /^conversation: conv-1 \(follow up with continue --job ask-[a-z0-9-]+\)$/m);
   });
 
   for (const [mode, task] of [
@@ -256,7 +256,7 @@ describe('tiered git guards: implement', () => {
     assert.doesNotMatch(res.stdout, /\[agy-crew\]/);
     assert.doesNotMatch(jobResultFile(sb, id), /\[agy-crew\]/);
     assert.match(jobLog(sb, id), /\[agy-crew\] mode=implement profile=unrestricted/);
-    assert.match(jobLog(sb, id), /^conversation: conv-1 \(follow up with --continue\)$/m);
+    assert.match(jobLog(sb, id), new RegExp(`^conversation: conv-1 \\(follow up with continue --job ${id}\\)$`, 'm'));
   });
 
   test('implement reports edits agy made on the clean tree', async () => {

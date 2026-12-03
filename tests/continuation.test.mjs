@@ -110,3 +110,47 @@ test('simultaneous follow-ups recheck occupancy inside registration and leave no
   fs.writeFileSync(release, 'finish');
   assert.equal(run(sb, ['wait', active]).code, 0);
 });
+
+test('synchronous ask records a job ID, supports continue --job, and does not hijack default wait/result', () => {
+  const sb = sandbox('ask-job-record');
+  const bg = jobIdOf(run(sb, ['research', '--prompt', 'background research'], { FAKE_AGY_CONVERSATION_ID: 'conv-bg' }).stdout);
+  assert.equal(run(sb, ['wait', bg]).code, 0);
+
+  const ask1 = run(sb, ['ask', '--model', 'gemini-4-hydrogen-medium', '--prompt', 'first question'], {
+    FAKE_AGY_CONVERSATION_ID: 'conv-ask',
+    FAKE_AGY_RESPONSE: 'first answer',
+  });
+  assert.equal(ask1.code, 0, ask1.stderr);
+  assert.equal(ask1.stdout, 'first answer\n');
+  const askJob1 = jobIdOf(ask1.stderr);
+  assert.match(askJob1, /^ask-/);
+  assert.match(ask1.stderr, new RegExp(`conversation: conv-ask \\(follow up with continue --job ${askJob1}\\)`));
+
+  // Bare wait/result still default to the latest background job, while explicit askJob1 works.
+  assert.match(run(sb, ['wait']).stdout, new RegExp(`# Job ${bg} \\(research, done\\)|fake answer`));
+  assert.match(run(sb, ['result']).stdout, new RegExp(`# Job ${bg} \\(research, done\\)`));
+  assert.match(run(sb, ['result', askJob1]).stdout, new RegExp(`# Job ${askJob1} \\(ask, done\\)[\\s\\S]*first answer`));
+  // observe and inspect tolerate null events_file/progress_file on ask jobs.
+  const obs = run(sb, ['observe', askJob1]);
+  assert.equal(obs.code, 0, obs.stderr);
+  assert.equal(JSON.parse(obs.stdout).job_id, askJob1);
+  const insp = run(sb, ['inspect', askJob1, '--no-follow']);
+  assert.equal(insp.code, 0, insp.stderr);
+
+  const ask2 = run(sb, ['continue', '--job', askJob1, '--prompt', 'follow-up question'], {
+    FAKE_AGY_CONVERSATION_ID: 'conv-ask',
+    FAKE_AGY_RESPONSE: 'second answer',
+  });
+  assert.equal(ask2.code, 0, ask2.stderr);
+  assert.equal(ask2.stdout, 'second answer\n');
+  const askJob2 = jobIdOf(ask2.stderr);
+  assert.notEqual(askJob2, askJob1);
+  const record2 = state(sb).jobs.find(j => j.id === askJob2);
+  assert.equal(record2.mode, 'ask');
+  assert.equal(record2.parent_job_id, askJob1);
+  assert.equal(record2.model, 'gemini-4-hydrogen-medium');
+  assert.equal(record2.profile, 'restricted');
+  assert.equal(record2.conversation_id, 'conv-ask');
+  assert.equal(record2.events_file, null);
+  assert.equal(record2.progress_file, null);
+});
