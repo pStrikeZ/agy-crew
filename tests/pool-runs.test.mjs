@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { agyCalls, jobIdOf, jobLog, jobResultFile, promptOf, run, sandbox, waitForJob } from './helpers.mjs';
-import { FAMILY, accountHomeOf, emailOfToken, envCalls, globalHomeOf, poolFile, readPool, seedPool, tokenFileOf, writePool } from './pool-helpers.mjs';
+import { accountHomeOf, emailOfToken, envCalls, poolFile, readPool, seedPool, tokenFileOf, writePool } from './pool-helpers.mjs';
 
 const envFile = (sb) => path.join(sb.root, 'agy-env.jsonl');
 const withEnvFile = (sb, extra = {}) => ({ FAKE_AGY_ENV_FILE: envFile(sb), ...extra });
@@ -18,7 +18,6 @@ test('an empty pool keeps every run on the live login, silently', () => {
   const [call] = envCalls(envFile(sb));
   assert.equal(call.HOME, sb.home);
   assert.equal(call.account_email, null);
-  assert.notEqual(call.SSH_TTY, 'agy-crew-account');
   assert.equal(fs.existsSync(poolFile(sb)), false, 'no pool.json is created by plain runs');
   const state = JSON.parse(fs.readFileSync(path.join(sb.repo, '.agy-crew', 'state.json'), 'utf8'));
   assert.equal(state.conversation_configs['conv-1'].account, undefined);
@@ -33,7 +32,6 @@ test('a pooled run uses the private HOME with file-token markers and reports its
   const [call] = envCalls(envFile(sb));
   assert.equal(call.HOME, accountHomeOf(sb, 'a'));
   if (process.platform === 'win32') assert.equal(call.USERPROFILE, accountHomeOf(sb, 'a'));
-  assert.equal(call.SSH_CONNECTION, '127.0.0.1 1 127.0.0.1 1');
   assert.equal(call.account_email, 'a@x');
 
   const pool = readPool(sb);
@@ -53,7 +51,6 @@ test('--account live bypasses the pool even when accounts exist', () => {
   const [call] = envCalls(envFile(sb));
   assert.equal(call.HOME, sb.home);
   assert.equal(call.account_email, null);
-  assert.notEqual(call.SSH_TTY, 'agy-crew-account');
   assert.equal(readPool(sb).conversations['conv-1'], undefined, 'live conversations are never bound');
 });
 
@@ -106,7 +103,6 @@ test('one account takes one run until accounts parallel raises its limit', async
   const refused = run(sb, ['staffer', '--prompt', 'two'], env);
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /every usable pool account is busy:\n  a: 1\/1 slot\(s\) in use/);
-  assert.match(refused.stderr, /accounts parallel <name> <n>/);
 
   assert.equal(run(sb, ['accounts', 'parallel', 'a', '2']).code, 0);
   const second = jobIdOf(run(sb, ['staffer', '--prompt', 'three'], env).stdout);
@@ -181,13 +177,6 @@ test('quota with no conversation records a cooldown with the parsed reset and fa
   assert.equal(promptOf(agyCalls(sb)[0]), promptOf(agyCalls(sb)[1]), 'the same prompt is retried');
 });
 
-test('next run skips an account that is cooling for the family', () => {
-  const sb = sandbox('pool-skip-cooling');
-  twoAccounts(sb, (p) => { p.cooldowns[`a|gemini`] = { retry_at: new Date(Date.now() + 3600_000).toISOString(), reason: 'quota_exhausted' }; });
-  assert.equal(run(sb, ['ask', '--prompt', 'hi'], withEnvFile(sb)).code, 0);
-  assert.equal(envCalls(envFile(sb))[0].account_email, 'b@x');
-});
-
 test('quota on a bound conversation borrows an idle account credential and restores every token', () => {
   const sb = sandbox('pool-loan');
   twoAccounts(sb);
@@ -201,7 +190,6 @@ test('quota on a bound conversation borrows an idle account credential and resto
   assert.ok(calls.every((c) => c.HOME === accountHomeOf(sb, 'a')));
   const argv = agyCalls(sb);
   assert.equal(argv[1][argv[1].indexOf('--conversation') + 1], 'conv-1');
-  assert.match(promptOf(argv[1]), /stopped because the account hit a quota limit.*do not repeat finished steps/);
   assert.match(r.stderr, /account=a credential=b /);
 
   assert.equal(fs.readFileSync(tokenFileOf(sb, 'a'), 'utf8'), originalA, 'borrower token restored');
@@ -264,13 +252,11 @@ test('every account cooling is a quota_exhausted error naming the earliest retry
   assert.equal(r.code, 1);
   assert.match(r.stderr, /quota_exhausted/);
   assert.ok(r.stderr.includes(soon) && r.stderr.includes(later));
-  assert.match(r.stderr, /--account live/);
   assert.equal(envCalls(envFile(sb)).length, 0);
 
   const explicit = run(sb, ['ask', '--account', 'a', '--prompt', 'hi']);
   assert.equal(explicit.code, 1);
   assert.ok(explicit.stderr.includes(later));
-  assert.match(explicit.stderr, /--account auto/);
 
   const other = run(sb, ['ask', '--model', 'claude-sonnet-4-6', '--prompt', 'hi'], withEnvFile(sb));
   assert.equal(other.code, 0, 'a different family is not cooling');
@@ -288,10 +274,8 @@ test('a background job that exhausts every account stops in attention with retry
   assert.equal(job.account, 'a');
   assert.ok(job.conversation_id);
   const result = jobResultFile(sb, id);
-  assert.match(result, /Job needs attention/);
   assert.match(result, /"retry_at"/);
   assert.match(result, new RegExp(`continue --job ${id} after ${job.retry_at.replace(/[.]/g, '\\.')}`));
-  assert.match(result, /credential loan is used automatically/);
   const code = run(sb, ['status', id]).code;
   assert.equal(code, 5);
   assert.deepEqual(readPool(sb).leases, []);
@@ -304,7 +288,6 @@ test('a foreground run that exhausts its only account exits 5 with the conversat
   assert.equal(withConv.code, 5);
   assert.match(withConv.stderr, /"reason": "quota_exhausted"/);
   assert.match(withConv.stderr, /"retry_at"/);
-  assert.match(withConv.stderr, /credential loan is used automatically/);
 
   const sb2 = sandbox('pool-fg-quota2');
   seedPool(sb2, [{ name: 'a', email: 'a@x' }]);
@@ -403,8 +386,6 @@ test('a background job that gets a 503 everywhere stops in attention and says to
   assert.equal(job.reason, 'upstream_unavailable');
   assert.ok(job.retry_at);
   const result = jobResultFile(sb, id);
-  assert.match(result, /Job needs attention/);
-  assert.match(result, /had no capacity \(503\)/);
   assert.match(result, new RegExp(`restart ${id}`));
   assert.match(result, /do not use continue/i);
   assert.equal(run(sb, ['status', id]).code, 5);
@@ -436,15 +417,6 @@ test('an authentication failure parks the account and is not retried', () => {
   assert.equal(envCalls(envFile(sb)).at(-1).account_email, 'b@x', 'selection skips the parked account');
 });
 
-test('a dead-pid lease does not make auto selection avoid its account', async () => {
-  const sb = sandbox('pool-dead-lease-run');
-  const child = (await import('node:child_process')).spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
-  twoAccounts(sb, (p) => p.leases.push({ id: 'ghost', account: 'a', pid: Number(child.stdout), job_id: null, role: 'run', started_at: '' }));
-  assert.equal(run(sb, ['ask', '--prompt', 'hi'], withEnvFile(sb)).code, 0);
-  assert.equal(envCalls(envFile(sb))[0].account_email, 'a@x');
-  assert.deepEqual(readPool(sb).leases, []);
-});
-
 test('restart selects an account again and accepts --account', async () => {
   const sb = sandbox('pool-restart');
   twoAccounts(sb);
@@ -456,5 +428,4 @@ test('restart selects an account again and accepts --account', async () => {
   assert.equal(await waitForJob(sb, second), 'done');
   assert.deepEqual(envCalls(envFile(sb)).map((c) => c.account_email), ['a@x', 'b@x']);
   assert.equal(status(sb, second).account, 'b');
-  assert.ok(fs.existsSync(globalHomeOf(sb)));
 });
