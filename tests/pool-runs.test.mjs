@@ -426,6 +426,16 @@ test('a dead-pid lease does not make auto selection avoid its account', async ()
   assert.deepEqual(readPool(sb).leases, []);
 });
 
+test('a dead-pid lease does not refuse a background job before it is registered', async () => {
+  const sb = sandbox('pool-dead-lease-background');
+  const child = (await import('node:child_process')).spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
+  seedPool(sb, [{ name: 'a', email: 'a@x' }], (p) => p.leases.push({ id: 'ghost', account: 'a', pid: Number(child.stdout), job_id: null, role: 'run', started_at: '' }));
+  const r = run(sb, ['staffer', '--account', 'a', '--prompt', 'hi'], withEnvFile(sb));
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(await waitForJob(sb, jobIdOf(r.stdout)), 'done');
+  assert.equal(envCalls(envFile(sb))[0].account_email, 'a@x');
+});
+
 test('restart selects an account again and accepts --account', async () => {
   const sb = sandbox('pool-restart');
   twoAccounts(sb);

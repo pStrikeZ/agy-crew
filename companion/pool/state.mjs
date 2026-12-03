@@ -142,6 +142,17 @@ export function settleShared(pool) {
 
 /** Drop what belongs to dead processes. Runs at the start of every locked
  *  update so a crashed run never keeps an account busy or a token swapped. */
+/** What `reap` would leave, for a read without the lock: leases and loans of dead
+ *  processes are dropped and old cooldown keys moved, in memory only. A dead loan's
+ *  files are restored by the next locked update, not here. */
+export function liveView(pool) {
+  const deadLoans = new Set(pool.loans.filter((l) => !alive(l.pid)).map((l) => l.id));
+  pool.leases = pool.leases.filter((l) => alive(l.pid) && !deadLoans.has(l.loan_id));
+  pool.loans = pool.loans.filter((l) => !deadLoans.has(l.id));
+  poolCooldowns(pool);
+  return pool;
+}
+
 export function reap(pool, now = Date.now()) {
   pool.leases = pool.leases.filter((l) => alive(l.pid));
   const keep = [];

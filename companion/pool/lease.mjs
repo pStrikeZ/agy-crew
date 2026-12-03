@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { accountEnv } from './env.mjs';
-import { accountHome, loadPool, poolExists, updatePool } from './state.mjs';
+import { accountHome, liveView, loadPool, poolExists, updatePool } from './state.mjs';
 import { cooldownKey, parseResetsIn } from './results.mjs';
 import { chooseAccount, chooseLender, findAccount, leasesOn } from './select.mjs';
 import { beginLoan, endLoan } from './loans.mjs';
@@ -16,7 +16,7 @@ const request = (req, pool) => ({
 /** Read-only check used before a background job is registered. Returns an error
  *  object or null. Never locks or creates anything. */
 export function preflight(req) {
-  const pool = loadPool();
+  const pool = liveView(loadPool()); // a crashed run's lease must not refuse the job that acquireRun would accept
   return chooseAccount(pool, request(req, pool)).error || null;
 }
 
