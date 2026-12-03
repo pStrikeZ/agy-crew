@@ -113,5 +113,6 @@ describe('profile precedence: flag > project policy > default', () => {
     fs.writeFileSync(configFile(sb), '{nope');
     const r = run(sb, ['review', '--prompt', 'Review the tree']);
     assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /project config is corrupt/);
   });
 });

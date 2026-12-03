@@ -417,6 +417,15 @@ test('an authentication failure parks the account and is not retried', () => {
   assert.equal(envCalls(envFile(sb)).at(-1).account_email, 'b@x', 'selection skips the parked account');
 });
 
+test('a dead-pid lease does not make auto selection avoid its account', async () => {
+  const sb = sandbox('pool-dead-lease-run');
+  const child = (await import('node:child_process')).spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
+  twoAccounts(sb, (p) => p.leases.push({ id: 'ghost', account: 'a', pid: Number(child.stdout), job_id: null, role: 'run', started_at: '' }));
+  assert.equal(run(sb, ['ask', '--prompt', 'hi'], withEnvFile(sb)).code, 0);
+  assert.equal(envCalls(envFile(sb))[0].account_email, 'a@x');
+  assert.deepEqual(readPool(sb).leases, []);
+});
+
 test('restart selects an account again and accepts --account', async () => {
   const sb = sandbox('pool-restart');
   twoAccounts(sb);
