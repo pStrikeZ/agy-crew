@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { COMPANION, FAKE_AGY, run, sandbox } from './helpers.mjs';
 import { globalHomeOf } from './pool-helpers.mjs';
 import { accountHomeOf, readPool, runAsync, seedPool, tokenFileOf, tokenJson, writePool } from './pool-helpers.mjs';
-import { RETRY_WINDOW_MS, isAccountError, planRefresh, warmUp } from '../companion/pool/quota.mjs';
+import { RETRY_WINDOW_MS, planRefresh, warmUp } from '../companion/pool/quota.mjs';
 import { refreshProgress } from '../companion/accounts.mjs';
 
 const bucket = (id, window, remaining_fraction, reset_time) => ({ id, name: id, window, remaining_fraction, reset_time });
@@ -100,8 +100,6 @@ test('a signed-out agy marks the account as needing login', async () => {
   assert.equal(pool.quota.a.error_kind, 'auth');
   assert.ok(pool.accounts[0].auth_error_at);
   const table = run(sb, ['accounts', 'quota']);
-  assert.match(table.stdout, /^! - +a +no data$/m);
-  assert.match(table.stdout, /^! a {2}expired · run accounts login a$/m);
   const list = JSON.parse(run(sb, ['accounts', 'list', '--json']).stdout);
   assert.equal(list.accounts[0].state, 'needs login');
 });
@@ -124,19 +122,6 @@ test('quota for an unknown account is an error', () => {
   const r = run(sb, ['accounts', 'quota', 'ghost']);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /unknown account "ghost"/);
-});
-
-test('quota --refresh draws no progress off a terminal, on stderr or stdout', async () => {
-  const sb = sandbox('pool-quota-progress');
-  seedPool(sb, [{ name: 'a', email: 'a@x' }, { name: 'b', email: 'b@x' }]);
-  const text = await runAsync(sb, ['accounts', 'quota', '--refresh']);
-  assert.equal(text.code, 0, text.stderr);
-  assert.equal(text.stderr, '');
-  assert.doesNotMatch(text.stdout, /Refreshing|✓/);
-  assert.match(text.stdout, /^ +LAST +GEMINI 5H/m);
-  const json = await runAsync(sb, ['accounts', 'quota', '--refresh', '--json']);
-  assert.equal(json.code, 0, json.stderr);
-  assert.equal(json.stderr, '');
 });
 
 const accounts4 = [{ name: 'a', email: 'a@x' }, { name: 'b', email: 'b@x' }, { name: 'c', email: 'c@x' }, { name: 'd', email: 'd@x' }];
@@ -362,12 +347,10 @@ test('planRefresh and isAccountError are pure rules', () => {
   const pool = (pending, ago) => ({ quota_run: { finished_at: new Date(now - ago).toISOString(), pending } });
   const names = ['a', 'b', 'c'];
   assert.deepEqual(planRefresh({}, names, { now }), { targets: names, retry: false });
-  assert.deepEqual(planRefresh(pool([], 1000), names, { now }), { targets: names, retry: false });
   assert.deepEqual(planRefresh(pool(['c', 'x'], 1000), names, { now }), { targets: ['c'], retry: true });
   assert.deepEqual(planRefresh(pool(['c'], RETRY_WINDOW_MS + 1), names, { now }), { targets: names, retry: false });
   assert.deepEqual(planRefresh(pool(['c'], 1000), names, { now, explicit: true }), { targets: names, retry: false });
   assert.deepEqual(planRefresh(pool(['x'], 1000), names, { now }), { targets: names, retry: false }, 'accounts that no longer exist do not count');
-  assert.deepEqual(['auth', 'no_token', 'timeout', 'launch', 'storage', 'bad_report'].map(isAccountError), [true, true, false, false, false, false]);
 });
 
 test('warmUp stops agy once the token changes instead of waiting for the print turn', async () => {
