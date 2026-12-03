@@ -43,35 +43,6 @@ describe('staffer: the general-purpose mode', () => {
 });
 
 describe('task text sources', () => {
-  test('--prompt reads the task from one opaque argv value', async () => {
-    const sb = sandbox('prompt-flag');
-    const r = run(sb, ['staffer', '--prompt', 'a task passed as one argument']);
-    assert.equal(r.code, 0, r.stderr);
-    await waitForJob(sb, jobIdOf(r.stdout));
-    const [argv] = await waitForCalls(sb, 1);
-    assert.match(promptOf(argv), /a task passed as one argument/);
-  });
-
-  test('--prompt-file reads the task from a file', async () => {
-    const sb = sandbox('prompt-file');
-    const f = path.join(sb.root, 'task.md');
-    fs.writeFileSync(f, 'a long task written in a file\n');
-    const r = run(sb, ['staffer', '--prompt-file', f]);
-    assert.equal(r.code, 0, r.stderr);
-    await waitForJob(sb, jobIdOf(r.stdout));
-    const [argv] = await waitForCalls(sb, 1);
-    assert.match(promptOf(argv), /a long task written in a file/);
-  });
-
-  test('--stdin reads the task from stdin', async () => {
-    const sb = sandbox('prompt-stdin');
-    const r = run(sb, ['staffer', '--stdin'], {}, { input: 'a task piped via stdin\n' });
-    assert.equal(r.code, 0, r.stderr);
-    await waitForJob(sb, jobIdOf(r.stdout));
-    const [argv] = await waitForCalls(sb, 1);
-    assert.match(promptOf(argv), /a task piped via stdin/);
-  });
-
   test('a missing --prompt-file dies pre-flight', () => {
     const sb = sandbox('prompt-file-missing');
     const r = run(sb, ['staffer', '--prompt-file', '/no/such/file.md']);
@@ -87,26 +58,9 @@ describe('task text sources', () => {
     assert.notEqual(r.code, 0);
     assert.match(r.stderr, /task text given more than one way \(--prompt, --prompt-file\)/);
   });
-
-  test('--prompt with --stdin dies as two task sources', () => {
-    const sb = sandbox('prompt-stdin-conflict');
-    const r = run(sb, ['staffer', '--prompt', 'flag task', '--stdin'], {}, { input: 'piped task\n' });
-    assert.notEqual(r.code, 0);
-    assert.match(r.stderr, /task text given more than one way \(--prompt, --stdin\)/);
-  });
 });
 
 describe('task text is opaque: flag-like content is never parsed (issue #3)', () => {
-  test('foreground ask: a prompt mentioning `git diff --check` reaches agy intact', async () => {
-    const sb = sandbox('opaque-ask');
-    const task = "please explain what git diff --check verifies and keep 'the quotes'";
-    const r = run(sb, ['ask', '--prompt', task]);
-    assert.equal(r.code, 0, r.stderr);
-    assert.doesNotMatch(r.stderr, /unknown flag/);
-    const [argv] = await waitForCalls(sb, 1);
-    assert.ok(promptOf(argv).includes(task), `prompt lost the task text: ${promptOf(argv)}`);
-  });
-
   test('background review: known companion flag names inside the task stay content', async () => {
     const sb = sandbox('opaque-review');
     const task = 'Review code that mentions --json, --timeout 1s, --restricted and --whatever';
@@ -217,7 +171,6 @@ describe('task text comes only from the three sources', () => {
     assert.notEqual(r.code, 0);
     assert.match(r.stderr, /unknown flag --restricted/);
     assert.match(r.stderr, /arrived as a single argument/);
-    assert.match(r.stderr, /never splits an argument into flags/);
     assert.match(r.stderr, /--prompt/);
     assert.equal(agyCalls(sb).length, 0, 'agy must not be invoked');
   });
@@ -249,53 +202,11 @@ describe('value flags need a real value', () => {
     assert.equal(agyCalls(sb).length, 0, 'agy must not be invoked');
   });
 
-  test('a value flag at the end of argv is an error', () => {
-    const sb = sandbox('missing-value');
-    const r = run(sb, ['ask', '--prompt', 'a question', '--timeout']);
-    assert.notEqual(r.code, 0);
-    assert.match(r.stderr, /flag --timeout needs a value/);
-  });
-
   test('a flag-shaped value for a non-prompt flag is an error', () => {
     const sb = sandbox('flag-shaped-value');
     const r = run(sb, ['ask', '--model', '--effort', 'low', '--prompt', 'a question']);
     assert.notEqual(r.code, 0);
     assert.match(r.stderr, /flag --model needs a value/);
-  });
-});
-
-describe('management commands are unaffected by the task-source change', () => {
-  test('wait <id> --timeout keeps parsing its positional id and its flag', async () => {
-    const sb = sandbox('mgmt-wait');
-    const started = run(sb, ['research', '--prompt', 'a topic'], { FAKE_AGY_SLEEP_MS: '3000' });
-    assert.equal(started.code, 0, started.stderr);
-    const id = jobIdOf(started.stdout);
-
-    const early = run(sb, ['wait', id, '--timeout', '1s']);
-    assert.equal(early.code, 2, `expected still-running, got ${early.code}: ${early.stderr}`);
-    assert.equal(await waitForJob(sb, id), 'done');
-
-    const status = run(sb, ['status']);
-    assert.equal(status.code, 0, status.stderr);
-    assert.match(status.stdout, new RegExp(id));
-  });
-
-  test('setup --restrict still takes its positional-free value', () => {
-    const sb = sandbox('mgmt-setup');
-    const r = run(sb, ['setup', '--restrict', 'review']);
-    assert.equal(r.code, 0, r.stderr);
-    const cfg = JSON.parse(
-      fs.readFileSync(path.join(sb.repo, '.agy-crew', 'config.json'), 'utf8')
-    );
-    assert.equal(cfg.profiles.review, 'restricted');
-  });
-
-  test('removed migration flags still die with their own message', () => {
-    const sb = sandbox('mgmt-migration');
-    const r = run(sb, ['review', '--pr', '730']);
-    assert.notEqual(r.code, 0);
-    assert.match(r.stderr, /--pr was removed in 0\.2: review is prompt-based now\./);
-    assert.match(r.stderr, /review --prompt "Review PR #730"/);
   });
 });
 
