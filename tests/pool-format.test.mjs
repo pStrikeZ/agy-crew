@@ -179,7 +179,7 @@ test('coloured output carries no trailing blanks, and bar, colour and printed pe
   assert.match(cell(-0.1), /─────  0%/);
 });
 
-test('sink: false keeps the given order; failure reasons name each kind', () => {
+test('failure reasons name each kind', () => {
   const failed = { refreshed_at: iso(0), pools: {}, error: 'x', error_kind: 'auth' };
   const reason = (extra) => strip(renderQuotaTable([{ name: 'n', snapshot: { ...failed, ...extra } }], NOW)).at(-1);
   assert.equal(reason({ error_kind: 'no_token' }), '! n  no token · run accounts login n');

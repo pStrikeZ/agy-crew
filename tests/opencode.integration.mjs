@@ -8,9 +8,9 @@ import { pathToFileURL } from 'node:url';
 import { sandbox } from './helpers.mjs';
 import { exec, pack } from './pi-pack-helpers.mjs';
 
-const names = ['agy-crew-ask', 'agy-crew-implementer', 'agy-crew-jobs', 'agy-crew-lead', 'agy-crew-researcher', 'agy-crew-reviewer', 'agy-crew-staffer'];
+const names = ['agy-crew-accounts', 'agy-crew-ask', 'agy-crew-implementer', 'agy-crew-jobs', 'agy-crew-lead', 'agy-crew-researcher', 'agy-crew-reviewer', 'agy-crew-staffer'];
 
-test('OpenCode V1: native package install registers seven skills and same-named commands', { timeout: 180_000 }, async t => {
+test('OpenCode V1: native package install registers eight skills and same-named commands', { timeout: 180_000 }, async t => {
   const binary = process.env.AGY_OPENCODE_BIN || 'opencode';
   const sb = sandbox('opencode-host');
   t.after(() => fs.rmSync(sb.root, { recursive: true, force: true }));

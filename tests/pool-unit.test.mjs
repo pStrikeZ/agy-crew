@@ -12,6 +12,15 @@ import { loadPool, tokenPath, updatePool, validateAccountName } from '../compani
 import { readToken } from '../companion/pool/token.mjs';
 import { emptyPool, tokenJson } from './pool-helpers.mjs';
 
+// Tests that write the pool must never reach the real ~/.agy-crew.
+const POOL_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-crew-pool-unit-'));
+const priorPoolHome = process.env.AGY_CREW_HOME;
+process.env.AGY_CREW_HOME = POOL_HOME;
+test.after(() => {
+  if (priorPoolHome === undefined) delete process.env.AGY_CREW_HOME; else process.env.AGY_CREW_HOME = priorPoolHome;
+  fs.rmSync(POOL_HOME, { recursive: true, force: true });
+});
+
 const NOW = Date.parse('2026-06-01T12:00:00Z');
 const FAMILY = 'gemini-3.8-flash';
 const hasToken = () => true;

@@ -291,10 +291,18 @@ test('the progress line fits the terminal, restarts its clock per account, and g
     const first = plain(writes.at(-1));
     assert.ok(first.length <= 39, first);
     assert.match(first, /^. 1\/10 {2}a-very-.*… · 0\.\ds {2}retry$/);
-    await new Promise((r) => setTimeout(r, 250));
-    assert.ok(writes.some((t) => t.includes('\x1b[33m')), 'yellow past half the timeout');
-    await new Promise((r) => setTimeout(r, 300));
-    assert.ok(writes.some((t) => t.includes('\x1b[31m')), 'red past 80%');
+    // The line redraws every 100 ms; poll instead of sleeping a fixed time, so a loaded machine cannot miss a redraw.
+    const firstWith = async (code) => {
+      for (const deadline = Date.now() + 5000; Date.now() < deadline; await new Promise((r) => setTimeout(r, 20))) {
+        const at = writes.findIndex((t) => t.includes(code));
+        if (at >= 0) return at;
+      }
+      return -1;
+    };
+    const yellow = await firstWith('\x1b[33m');
+    assert.ok(yellow >= 0, 'yellow past half the timeout');
+    const red = await firstWith('\x1b[31m');
+    assert.ok(red > yellow, 'red past 80%, after yellow');
     p.done('a', { error: 'x' });
     p.stage('b', 'start');
     assert.match(plain(writes.at(-1)), /^. 2\/10 {2}b · 0\.0s {2}retry {2}!1$/, 'a new account restarts the clock and the failure count shows');
