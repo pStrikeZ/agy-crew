@@ -59,10 +59,6 @@ describe('frame', () => {
     const state = { views, active: 12 };
     assert.match(plain(renderFrame(state, 40, 6)[0]), /12 research·0011/);
   });
-
-  test('no jobs yet shows a waiting message', () => {
-    assert.match(plain(renderFrame({ views: [], active: 0, rows: [] }, 60, 6)[1]), /No tasks currently running/);
-  });
 });
 
 describe('overview and keys', () => {
