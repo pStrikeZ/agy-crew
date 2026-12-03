@@ -26,8 +26,8 @@ node "<skill-dir>/../../companion/agy-companion.mjs" accounts <subcommand> [args
 
 | Command | Purpose |
 | --- | --- |
-| `accounts list [--json]` | Aligned tables: each account with email, state and last use (plus a line for live), then a `QUOTA` table (per pool: remaining percent and reset time for the 5h and weekly windows, and how old the snapshot is), then `COOLDOWNS` when any are active. Start here. |
-| `accounts quota [<name>...] [--refresh] [--json]` | The same `QUOTA` table and `COOLDOWNS` section, from cached snapshots. `--refresh` runs `agy -p /usage` once per account and updates the snapshots; it is the only subcommand that uses the network. |
+| `accounts list [--json]` | Aligned tables: each account with email, state and last use (plus a line for live), then a quota table (per account: last use, and the remaining percent and time to reset of the 5h and weekly windows for `gemini` and `claude`; a failed account shows its last data with its age in `LAST`), then `COOLDOWNS` when any are active. Start here. |
+| `accounts quota [<name>...] [--refresh] [--json]` | The same `QUOTA` table and `COOLDOWNS` section, from cached snapshots. `--refresh` runs `agy -p /usage` once per account, one at a time, and updates the snapshots; it is the only subcommand that uses the network. |
 | `accounts import <name> --home <dir>` | Copy the token (and `settings.json`) from an existing HOME-shaped directory, for example an agy-cli-manager account. |
 | `accounts enable <name>` / `accounts disable <name>` | Put an account into or out of automatic selection. |
 | `accounts start-home [shared\|real]` | Which HOME `start` uses by default (unset means `shared`). `real` puts the account's credential into the user's `~/.gemini` for the session and restores what was there. Change it only when the user asks. |
@@ -62,7 +62,7 @@ If the user already has accounts elsewhere, offer `accounts import` instead of a
 | `needs login` | agy rejected the credential | Tell the user to run `agy-crew accounts login <name>`. Never retry. |
 | `disabled` | Excluded from selection | `enable` only if the user asks. |
 
-Cooldowns are per account and per quota pool: `gemini` for every Gemini model, `other` for everything else. The `QUOTA` table shows the short-window (5H) and weekly remaining percent and reset time per quota pool, with times in local clock (`HH:MM` for today, otherwise `MM-DD HH:MM`) and `AS OF` giving the snapshot age; they are cached, so `quota --refresh` is needed for current numbers. Refresh only when the user asks about current quota or a run failed with a quota error, not for routine checks.
+Cooldowns are per account and per quota pool: `gemini` for every Gemini model, `other` for everything else. The quota table shows, per account, the remaining percent and time to reset of the 5h and 7d windows for `gemini` and `claude` (the `other` pool); a full window is a dim green line, a missing one a dim `-`. An account whose last refresh failed, or that a stopped refresh did not reach, shows its last data with its age (`3h ago`), and each failure has a line saying why (`expired · run accounts login <name>`, `timeout 20s`). Two failures in a row that are not an account's own (timeouts, agy not starting) stop the run; a `--refresh` within 3 minutes of such a run asks only the accounts still owed. The numbers are cached, so `quota --refresh` is needed for current ones; use `--json` when reading them programmatically. Refresh only when the user asks about current quota or a run failed with a quota error, not for routine checks.
 
 ## Choosing an account for a run
 

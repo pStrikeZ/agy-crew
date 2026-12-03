@@ -260,10 +260,10 @@ review --prompt "Review the patch at /tmp/change.patch"
 
 | 命令 | 作用 |
 | --- | --- |
-| `accounts list [--json]` | 以对齐的纯文本表格显示。先是名称、邮箱、状态（`ready`、`busy n`、`held`、`cooling`、`needs login`、`disabled`）和相对形式的最近使用时间（`9m ago`、`never`），以及 `PARALLEL` 列（该账号的并发运行上限），并附一行 `live`（`your own agy login, never pooled`）。随后是 `QUOTA` 表：按账号和配额池（`gemini`、`other`，其余按字母序）显示 5h 与每周窗口的剩余百分比和重置时间（`99%  resets in 4h12m (15:23)`；重置不在今天时为 `MM-DD HH:MM`，缓存的重置时间已过时为 `reset since refresh`），以及快照的时效（`AS OF`）；没有快照的账号显示 `not refreshed`，刷新失败的显示 `error: ...`。最后是 `COOLDOWNS` 部分，列出每个生效的冷却的家族和 `until <time> (in <duration>)`，没有冷却时省略。`--json` 额外给出每个账号的 `parallel` 上限 |
+| `accounts list [--json]` | 以对齐的纯文本表格显示。先是名称、邮箱、状态（`ready`、`busy n`、`held`、`cooling`、`needs login`、`disabled`）和相对形式的最近使用时间（`9m ago`、`never`），以及 `PARALLEL` 列（该账号的并发运行上限），并附一行 `live`（`your own agy login, never pooled`）。随后是配额表，每个账号一行：`LAST`（上次使用：`now`、`12m`、`3h`、`2d`、`-`），接着是紧贴额度的账号名，然后是 `GEMINI 5H`、`7D`、`CLAUDE 5H`、`7D`。每个窗口是 13 列的格子：5 字符的线（粗线 `━` 为剩余，每 10% 半截 `╸`，细线 `─` 为已用；不满 99.5% 时绝不画满）、剩余百分比和距重置的时间，不带小数（`━━━╸─ 71%  2h`；分钟、小时或天）；满额（或重置时间已过）的窗口只画满线 `━━━━━`，没有的窗口显示暗色 `-`。`claude` 即 `pool.json` 里的 `other` 池。终端窄于 80 列、或账号名太长以致一行放不进（不在终端时按 80 列算）时，改为账号名一行、其下每个池一行。上次刷新失败、或被中途停止的刷新没有轮到的账号，显示它最后一份有数据的快照，并在 `LAST` 位置显示该数据的时效（`3h ago`），在 `accounts quota` 里沉到其他账号之下、彼此保持原顺序（`accounts quota` 对其余账号先分组：gemini 5H 和 claude 都有数字的在前（付费），其次是没有 claude 的（只有 gemini），最后是没有 gemini 5H 的（免费：只有 gemini 7D）；每组内 gemini 剩得多的在前（取两个窗口里较紧的那个），相同再比 claude；`accounts list` 保持账号顺序）；凭据被借出的账号显示 `in use`；被交互式 `start` 占着的账号行首标 `*`，且不会被挪到下面。每个失败在表下多一行说明（`! a  expired · run accounts login a`、`! b  timeout 20s`）。颜色（设了 `NO_COLOR` 或不在终端时关闭）：50% 及以上绿色，25–49% 不着色，10–24% 黄色，低于 10% 红色，满额窗口为暗绿，次要文字为暗色。不带 `--refresh` 时，如果最旧的健康快照超过十分钟，会多一行 `cached 3h ago · run accounts quota --refresh`；没有快照的账号显示 `not refreshed`。最后是 `COOLDOWNS` 部分，列出每个生效的冷却的家族和 `until <time> (in <duration>)`，没有冷却时省略。`--json` 额外给出每个账号的 `parallel` 上限 |
 | `accounts login <name>` | 交互式登录：添加新账号，或为已有账号重新登录。见[登录](#登录) |
 | `accounts import <name> --home <dir>` | 从已有的 HOME 形态目录复制令牌（存在时一并复制 `settings.json`），例如 agy-cli-manager 的账号目录（`~/.agy-cli-manager/accounts/<name>`）。邮箱和重复检查与登录相同；不接受 live 自己的 HOME |
-| `accounts quota [<name>...] [--refresh] [--json]` | 按缓存的快照显示上述 `QUOTA` 表和 `COOLDOWNS` 部分（默认所有账号，也可指定名称）。加上 `--refresh` 会先让 agy 查询（`agy -p /usage`）。见[配额快照](#配额快照) |
+| `accounts quota [<name>...] [--refresh] [--json]` | 按缓存的快照显示上述配额表和 `COOLDOWNS` 部分（默认所有账号，也可指定名称）。加上 `--refresh` 会先让 agy 查询（`agy -p /usage`）。见[配额快照](#配额快照) |
 | `accounts enable <name>` / `accounts disable <name>` | 让账号加入或退出自动选择。已停用的账号也不会借出凭据 |
 | `accounts start-home [shared\|real]` | `start` 在哪个 HOME 里运行 agy。不带参数时显示当前值，未设置视为 `shared`。`start --real-home` / `--shared-home` 可对单次会话覆盖 |
 | `accounts parallel <name> [<n>]` | 一个账号同时可以被多少个由 agent（skill）发起的任务持有。不带 `<n>` 时显示当前上限；带上时设为 1–64，未设置视为 1。修改不要求账号空闲，也不会改动令牌。交互式 `start`/`omp` 仍独占账号；凭据处于借用中时该上限不生效 |
@@ -374,11 +374,15 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
 3. 把 `command.data.groups` 解析到 `gemini` 和 `other` 两个池（先看桶 ID 前缀 `gemini-` / `3p-`，再看分组名称），每个池各有短窗口（5h）和每周窗口，记录剩余比例和重置时间。不再记录套餐类型。
 4. agy 报告需要认证时（未登录的账号会等浏览器登录，直到超时被终止）记录错误，并把该账号标记为 `needs login`。
 
-进度输出到标准错误，标准输出只保留表格或 JSON：先是一行标题，之后每个账号一行 `✓ <name> (<秒数>)` 或 `✗ <name> (<秒数>): <错误>`。在终端中还会有一行实时状态，显示正在刷新的账号、正在等待的步骤（`reading token`、`asking agy /usage`）以及已等待的时间。带 `--json` 且标准错误不是终端时，那里不输出任何内容。
+失败的快照会记录 `error_kind`（`auth`、`no_token`、`timeout`、`launch`、`storage` 或 `bad_report`）。它不带任何池，所以任务分发不会看到过期数字，但带有 `last_good`，即最后一份有数据的快照，表格会连同它的时效一起显示。环境变量 `AGY_CREW_USAGE_TIMEOUT_MS` 可覆盖 20 秒的超时。
+
+进度输出到标准错误，且只在终端中：一行会原地改写的状态，如 `⠋ 4/9  ksu · 2.4s`（之后追加 `retry`，以及到目前为止的失败数 `!n`）。每个账号的计时都从零重新开始，到超时的一半变黄，到 80% 变红，运行结束时整行擦除。不在终端时那里不输出任何内容，失败见表格。
+
+账号自身的失败（`auth`、`no_token`）不会中止运行。其他类型的失败（超时、agy 启动不了、读不懂的报告）连续出现两次就会结束运行，输出 `✗ 2 timeouts in a row · stopped at 5/9 · 4 left on cache`，因为剩下的账号只会等同一个故障；没轮到的账号保留原来的快照。Ctrl+C 以同样方式结束，命令以退出码 130 退出。失败的和没轮到的账号记录在 `pool.json` 的 `quota_run.pending` 中。在这样的一轮之后 3 分钟内，不带账号名的 `--refresh` 只查这些账号；上一轮完整结束或间隔更久则查所有账号。指定账号名时只查指定的账号，并保留仍然欠着的。
 
 如果刷新后某个配额池的剩余量大于 0，该账号在此池内各模型家族的冷却会被清除。令牌不会被打印。**只有 `accounts quota --refresh` 会访问网络**，任务分发期间从不联网。
 
-凭据正借给运行中任务的账号会被跳过（标准错误输出 `- <name>: skipped, credential on loan ...`），并保留上一次的快照：此时它的令牌文件里是出借方的凭据，查询会把出借方的配额记到借用方名下。
+凭据正借给运行中任务的账号会被跳过（表格里显示 `~ <name>  in use`），并保留上一次的快照：此时它的令牌文件里是出借方的凭据，查询会把出借方的配额记到借用方名下。
 
 ### 环境变量
 
@@ -386,6 +390,7 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
 | --- | --- |
 | `AGY_CREW_ACCOUNT` | `--account` 的默认值（`auto`、`live` 或账号名） |
 | `AGY_CREW_HOME` | 移动全局目录 `~/.agy-crew/`，其中包括账号池及各账号 |
+| `AGY_CREW_USAGE_TIMEOUT_MS` | `accounts quota --refresh` 等待每次 `agy -p /usage` 的毫秒数（默认 20000） |
 | `AGY_CREW_NO_UPDATE_CHECK` | 设为 `1` 可关闭交互式 `start` / 全屏 `inspect` 的每日 npm 更新检查 |
 
 ### 状态目录
@@ -401,7 +406,7 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
   update-check.json              每日 npm 更新检查缓存（latest、checked_at、notified_version）
 ```
 
-`pool.json` 包含 `accounts`（添加顺序是最后的排序依据）、`cooldowns`（键为 `<name>|<配额池>`）、`leases`、`conversations`（会话 ID 到账号的映射）、`loans` 和 `quota` 快照。写入是原子的，并且加锁。文件不存在等同于空池；文件损坏会报错，不会被自动重置；`schema` 比当前版本新时会拒绝使用（`pool.json was written by a newer agy-crew`）。
+`pool.json` 包含 `accounts`（添加顺序是最后的排序依据）、`cooldowns`（键为 `<name>|<配额池>`）、`leases`、`conversations`（会话 ID 到账号的映射）、`loans`、`quota` 快照，以及 `quota_run`（上一次 `quota --refresh` 何时结束、还欠着哪些账号）。写入是原子的，并且加锁。文件不存在等同于空池；文件损坏会报错，不会被自动重置；`schema` 比当前版本新时会拒绝使用（`pool.json was written by a newer agy-crew`）。
 
 ### 设置与 `setup --apply`
 

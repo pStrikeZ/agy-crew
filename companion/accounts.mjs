@@ -18,8 +18,8 @@ import { accountInLoan } from './pool/loans.mjs';
 import { activeCooldown, chooseLender, DEFAULT_PARALLEL, exhaustedSnapshot, findAccount, holdOn, parallelOf } from './pool/select.mjs';
 import { cooldownKey, modelFamily } from './pool/results.mjs';
 import { readToken } from './pool/token.mjs';
-import { refreshQuotas } from './pool/quota.mjs';
-import { formatAgo, renderCooldowns, renderQuotaTable, renderTable } from './pool/format.mjs';
+import { planRefresh, refreshQuotas, usageTimeoutMs } from './pool/quota.mjs';
+import { formatAgo, renderCooldowns, renderQuotaTable, renderTable, renderTripNote } from './pool/format.mjs';
 import { replaceFile } from './state-lock.mjs';
 
 const out = (text) => process.stdout.write(text + '\n');
@@ -55,6 +55,30 @@ function accountState(pool, account, now) {
 /** Text-mode state: the per-family cooldown detail lives in the COOLDOWNS section. */
 const stateLabel = (state) => (state.startsWith('cooling ') ? 'cooling' : state);
 
+/** Rows for renderQuotaTable: each account's snapshot plus what the table needs to
+ *  mark it (last use, failed or not reached by the last refresh, credential on loan,
+ *  held by an interactive `start`). */
+function quotaEntries(pool, rows) {
+  const pending = new Set(pool.quota_run?.pending || []);
+  return rows.map((r) => ({
+    name: r.name,
+    snapshot: r.snapshot,
+    last_used_at: pool.accounts.find((a) => a.name === r.name)?.last_used_at || null,
+    pending: pending.has(r.name),
+    busy: pool.loans.some((l) => l.borrower === r.name),
+    held: Boolean(holdOn(pool, r.name)),
+    disabled: Boolean(pool.accounts.find((a) => a.name === r.name)?.disabled),
+  }));
+}
+
+/** Width and colour of the QUOTA table: the terminal's, and plain 80 columns off a terminal. */
+const quotaTableOptions = (hint = true, sink = true) => ({
+  width: process.stdout.isTTY ? process.stdout.columns || 80 : 80,
+  color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR,
+  hint,
+  sink,
+});
+
 function cmdList(opts) {
   const pool = currentPool();
   const now = Date.now();
@@ -69,7 +93,7 @@ function cmdList(opts) {
   const table = rows.map((r) => [r.name, r.email || 'unknown', stateLabel(r.state), formatAgo(r.last_used_at, now), String(r.parallel)]);
   table.push({ lead: ['live'], text: 'your own agy login, never pooled' });
   const lines = renderTable(['ACCOUNT', 'EMAIL', 'STATE', 'LAST USED', 'PARALLEL'], table);
-  if (rows.length) lines.push('', ...renderQuotaTable(rows.map((r) => ({ name: r.name, snapshot: r.quota })), now));
+  if (rows.length) lines.push('', ...renderQuotaTable(quotaEntries(pool, rows.map((r) => ({ name: r.name, snapshot: r.quota }))), now, quotaTableOptions(true, false)));
   const cooling = rows.flatMap((r) => r.cooldowns.filter((c) => Date.parse(c.retry_at) > now).map((c) => ({ name: r.name, ...c })));
   if (cooling.length) lines.push('', ...renderCooldowns(cooling, now));
   out(lines.join('\n'));
@@ -241,6 +265,7 @@ function cmdRemove(opts) {
     pool.accounts = pool.accounts.filter((a) => a.name !== name);
     for (const key of Object.keys(pool.cooldowns)) if (key.startsWith(`${name}|`)) delete pool.cooldowns[key];
     delete pool.quota[name];
+    if (pool.quota_run?.pending) pool.quota_run.pending = pool.quota_run.pending.filter((n) => n !== name);
     const gone = Object.entries(pool.conversations).filter(([, c]) => c.account === name).map(([id]) => id);
     for (const id of gone) delete pool.conversations[id];
     fs.rmSync(accountDir(name), { recursive: true, force: true });
@@ -270,6 +295,7 @@ function cmdRename(opts) {
       pool.cooldowns[`${to}|${key.slice(from.length + 1)}`] = value;
     }
     if (pool.quota[from]) { pool.quota[to] = pool.quota[from]; delete pool.quota[from]; }
+    if (pool.quota_run?.pending) pool.quota_run.pending = pool.quota_run.pending.map((n) => (n === from ? to : n));
     for (const c of Object.values(pool.conversations)) if (c.account === from) c.account = to;
   });
   out(`Renamed account ${from} to ${to}.`);
@@ -627,71 +653,80 @@ async function runInteractive(home, agyArgs, { agyCommand }, release) {
   }
 }
 
-const STAGE_LABELS = { start: 'reading token', query: 'asking agy /usage' };
 const SPINNER = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
 /** Progress of `quota --refresh` on stderr, so stdout stays the table or JSON.
- *  A terminal gets a live line saying which account is being refreshed and
- *  what it waits on, plus one line per finished account; anything else gets
- *  just the finished lines. */
-function refreshProgress(total, { quiet = false, stream = process.stderr } = {}) {
+ *  Only a terminal gets anything: one line that rewrites itself, saying which
+ *  account is being asked and for how long (the clock restarts for each
+ *  account and turns yellow, then red, as it nears the timeout). It is erased
+ *  when the run ends; failures show in the table instead. */
+export function refreshProgress(total, { retry = false, stream = process.stderr } = {}) {
   const noop = () => {};
-  if (quiet || !total) return { stage: noop, done: noop, skip: noop, finish: noop };
-  const tty = !!stream.isTTY;
-  let current = null, finished = 0, frame = 0, timer = null;
-  const clear = () => { if (tty) stream.write('\r\x1b[K'); };
+  const silent = { stage: noop, done: noop, skip: noop, trip: noop, finish: noop };
+  if (!total || !stream.isTTY) return silent;
+  const color = !process.env.NO_COLOR;
+  const paint = (tone, text) => (color && tone ? `\x1b[${tone === 'r' ? 31 : tone === 'y' ? 33 : 2}m${text}\x1b[0m` : text);
+  const limit = usageTimeoutMs();
+  let current = null, finished = 0, failed = 0, frame = 0;
+  const clear = () => stream.write('\r\x1b[K');
   const draw = () => {
-    if (!tty || !current) return;
-    const width = (stream.columns || 120) - 1;
-    const now = Date.now();
-    let line = `${SPINNER[frame++ % SPINNER.length]} [${finished + 1}/${total}] ${current.name}: ` +
-      `${STAGE_LABELS[current.stage]} ${seconds(now - current.since)}`;
-    if (line.length > width) line = line.slice(0, width - 1) + '…';
+    if (!current) return;
+    const elapsed = Date.now() - current.started;
+    const tone = elapsed >= limit * 0.8 ? 'r' : elapsed >= limit * 0.5 ? 'y' : '';
+    const head = `${finished + 1}/${total}  `;
+    const tail = ` · ${seconds(elapsed)}${retry ? '  retry' : ''}${failed ? `  !${failed}` : ''}`;
+    const room = Math.max(4, (stream.columns || 120) - 1 - 2 - head.length - tail.length); // a wrapped line could not be erased
+    const name = current.name.length > room ? `${current.name.slice(0, room - 1)}…` : current.name;
+    const line = `${paint(tone, SPINNER[frame++ % SPINNER.length])} ${head}${name} · ${paint(tone, seconds(elapsed))}` +
+      paint('dim', retry ? '  retry' : '') + (failed ? paint('r', `  !${failed}`) : '');
     clear();
     stream.write(line);
   };
-  stream.write(`Refreshing quota for ${total} account(s), one at a time...\n`);
-  if (tty) timer = setInterval(draw, 100);
+  const timer = setInterval(draw, 100);
   return {
-    stage(name, stage) {
-      const now = Date.now();
-      current = { name, stage, since: now, started: current?.name === name ? current.started : now };
+    stage(name) {
+      current = { name, started: current?.name === name ? current.started : Date.now() };
       draw();
     },
-    done(name, snapshot) {
-      const took = seconds(Date.now() - (current?.started ?? Date.now()));
-      current = null;
-      finished++;
-      clear();
-      stream.write(snapshot.error ? `  ✗ ${name} (${took}): ${snapshot.error}\n` : `  ✓ ${name} (${took})\n`);
-    },
-    skip(name, reason) {
-      finished++;
-      clear();
-      stream.write(`  - ${name}: skipped, ${reason} (keeping its last snapshot)\n`);
-    },
-    finish() { if (timer) clearInterval(timer); clear(); },
+    done(_name, snapshot) { current = null; finished++; if (snapshot.error) failed++; },
+    skip() { finished++; },
+    trip: noop,
+    finish() { clearInterval(timer); clear(); },
   };
 }
 
 async function cmdQuota(opts, deps) {
   const pool = currentPool();
-  const names = opts._.slice(1);
+  const names = [...new Set(opts._.slice(1))];
   for (const name of names) requireAccount(pool, name);
   const targets = names.length ? names : pool.accounts.map((a) => a.name);
+  let tripped = null;
+  let interrupted = false;
   if (opts.refresh) {
-    const progress = refreshProgress(targets.length, { quiet: opts.json && !process.stderr.isTTY });
-    try { await refreshQuotas(targets, deps, progress); } finally { progress.finish(); }
+    const plan = planRefresh(pool, targets, { explicit: names.length > 0 });
+    const progress = refreshProgress(plan.targets.length, { retry: plan.retry });
+    const abort = new AbortController();
+    const onInterrupt = () => abort.abort();
+    process.once('SIGINT', onInterrupt);
+    try {
+      ({ tripped, aborted: interrupted } = await refreshQuotas(plan.targets, deps, progress, { signal: abort.signal, explicit: names.length > 0 }));
+    } finally {
+      process.off('SIGINT', onInterrupt);
+      progress.finish();
+    }
   }
   const latest = currentPool();
   const now = Date.now();
   const rows = targets.map((name) => ({ name, snapshot: latest.quota[name] || null,
     cooldowns: Object.entries(latest.cooldowns).filter(([k, c]) => k.startsWith(`${name}|`) && Date.parse(c.retry_at) > now)
       .map(([k, c]) => ({ family: k.split('|')[1], retry_at: c.retry_at })) }));
+  if (interrupted) process.exitCode = 130;
   if (opts.json) return printJson({ accounts: rows });
   if (!rows.length) return out('No pool accounts. Add one with `accounts login <name>`.');
-  const lines = renderQuotaTable(rows.map((r) => ({ name: r.name, snapshot: r.snapshot })), now);
+  const table = quotaTableOptions(!opts.refresh);
+  const lines = renderQuotaTable(quotaEntries(latest, rows.map((r) => ({ name: r.name, snapshot: r.snapshot }))), now, table);
+  lines.push(...renderTripNote(tripped, table.color));
   const cooling = rows.flatMap((r) => r.cooldowns.map((c) => ({ name: r.name, ...c })));
   if (cooling.length) lines.push('', ...renderCooldowns(cooling, now));
   out(lines.join('\n'));
