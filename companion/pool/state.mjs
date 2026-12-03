@@ -42,7 +42,10 @@ export const START_HOMES = ['shared', 'real'];
 export const startHomeMode = (pool) => (START_HOMES.includes(pool.settings?.start_home) ? pool.settings.start_home : 'shared');
 export const SHARED_BACKUP_SUFFIX = '.agy-crew.shared-backup';
 
-export const emptyPool = () => ({ schema: POOL_SCHEMA, accounts: [], cooldowns: {}, leases: [], conversations: {}, loans: [], quota: {}, shared: null, settings: {} });
+/** How long an account is believed to lack a model family: plans change, so recheck daily. */
+export const MODEL_MISS_TTL_MS = 24 * 3_600_000;
+
+export const emptyPool = () => ({ schema: POOL_SCHEMA, accounts: [], cooldowns: {}, leases: [], conversations: {}, loans: [], quota: {}, shared: null, settings: {}, model_misses: {} });
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
@@ -164,6 +167,7 @@ export function reap(pool, now = Date.now()) {
   pool.loans = keep;
   try { settleShared(pool); } catch { /* retry on the next update */ }
   for (const [key, c] of Object.entries(pool.cooldowns)) if (Date.parse(c.retry_at) <= now) delete pool.cooldowns[key];
+  for (const [key, m] of Object.entries(pool.model_misses)) if (!(now - Date.parse(m.recorded_at) < MODEL_MISS_TTL_MS)) delete pool.model_misses[key];
   poolCooldowns(pool);
   return pool;
 }

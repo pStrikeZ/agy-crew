@@ -478,7 +478,7 @@ export function startHelp() {
   if (!pool.accounts.length) return [...lines, `No pool accounts yet. Add one with \`${PRODUCT} accounts login <name>\`.`].join('\n');
   const rows = pool.accounts.map((a) => ({ name: a.name, email: a.email, state: stateLabel(accountState(pool, a, now)) }));
   lines.push(...renderTable(['ACCOUNT', 'EMAIL', 'STATE'], rows.map((r) => [r.name, r.email || 'unknown', r.state])));
-  lines.push('', `example: ${PRODUCT} start --model gemini-3.1-pro-high`);
+  lines.push('', `example: ${PRODUCT} start --model gemini-4-hydrogen-high`);
   const ready = rows.find((r) => r.state === 'ready' || r.state === 'cooling');
   if (ready) lines.push(`example: ${PRODUCT} start ${ready.name}`);
   return lines.join('\n');

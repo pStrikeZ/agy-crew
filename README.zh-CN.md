@@ -2,7 +2,7 @@
 
 <p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><a href="https://antigravity.google/product/antigravity-cli"><img src="assets/badges/powered-by-antigravity.svg" height="20" alt="powered by: Antigravity"></a> <img src="assets/badges/model-gemini-3-8-flash.svg" height="20" alt="model: Gemini 3.8 Flash"></p>
+<p align="center"><a href="https://antigravity.google/product/antigravity-cli"><img src="assets/badges/powered-by-antigravity.svg" height="20" alt="powered by: Antigravity"></a> <img src="assets/badges/model-gemini-4-hydrogen.svg" height="20" alt="model: Gemini 4 Hydrogen"></p>
 
 <p align="center"><a href="https://claude.com/claude-code"><img src="assets/badges/claude-code-plugin.svg" height="20" alt="Claude Code plugin"></a> <a href="https://developers.openai.com/codex/"><img src="assets/badges/codex-plugin.svg" height="20" alt="Codex plugin"></a> <a href="LICENSE"><img src="assets/badges/license-mit.svg" height="20" alt="license: MIT"></a></p>
 
@@ -218,8 +218,8 @@ agy-crew accounts list              # work1 显示为 ready
 然后用 `agy-crew omp` 启动。它复用 `chooseAccount` 选号，持有该账号直到 omp 退出，并把账号名写进环境变量供插件读取：
 
 ```bash
-agy-crew omp --use-at-my-own-risk work1 -- --model google-antigravity/gemini-3.8-flash
-agy-crew omp --use-at-my-own-risk       -- --model google-antigravity/gemini-3.8-flash
+agy-crew omp --use-at-my-own-risk work1 -- --model google-antigravity/gemini-4-hydrogen
+agy-crew omp --use-at-my-own-risk       -- --model google-antigravity/gemini-4-hydrogen
 ```
 
 `--use-at-my-own-risk` 是必填参数。把已安装的扩展加载进 omp 并不是 omp 支持的接口，可能破坏会话；不带该参数时，命令会在占用账号或写入任何文件之前拒绝执行。`--` 之后是 omp 自己的参数，原样传递。omp 默认把 `google-antigravity` 标记为 paused（“Google may restrict accounts that use Antigravity outside its own apps”）；插件只在 `agy-crew omp` 环境下注册一个同名 OAuth provider 取回该 id，并把选中账号作为 **runtime bearer** 注入（不写 `agent.db`、不建 profile、不 restrict session），由后台 agy warm-up 在过期前刷新。`before_agent_start` 删除 omp block 0 的 `§ Role / You are omp's trusted coding assistant.` 和 `cfg://`/`omp://` 入口，换成 Antigravity 的 `identity.tmpl`，其余工具描述、skills、rules、footer 保留；`before_provider_request` 还会清掉工具声明里的 `omp://` 示例。

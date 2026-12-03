@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { accountHome, tokenPath } from './state.mjs';
+import { MODEL_MISS_TTL_MS, accountHome, tokenPath } from './state.mjs';
 import { accountInLoan } from './loans.mjs';
 import { cooldownKey, quotaPool } from './results.mjs';
 
@@ -21,6 +21,12 @@ const atParallel = (pool, name) => {
   const account = findAccount(pool, name);
   return leasesOn(pool, name).length >= parallelOf(account);
 };
+
+/** agy rejected this model family on this account within the last day. */
+export function modelMissing(pool, name, family, now) {
+  const m = pool.model_misses?.[`${name}|${family}`];
+  return m && now - Date.parse(m.recorded_at) < MODEL_MISS_TTL_MS ? m : null;
+}
 
 export function activeCooldown(pool, name, family, now) {
   const c = pool.cooldowns[cooldownKey(name, family)];
@@ -138,9 +144,10 @@ export function chooseAccount(pool, { requested = 'auto', family, conversation =
   }
   const enabled = pool.accounts.filter((a) => !a.disabled);
   if (!enabled.length) return { account: 'live' };
-  const candidates = enabled.filter((a) => usable(pool, a, family, now, hasToken) && !atParallel(pool, a.name));
+  const lacks = (a) => !!modelMissing(pool, a.name, family, now);
+  const candidates = enabled.filter((a) => !lacks(a) && usable(pool, a, family, now, hasToken) && !atParallel(pool, a.name));
   if (!candidates.length) {
-    const blocked = enabled.filter((a) => usable(pool, a, family, now, hasToken) && atParallel(pool, a.name));
+    const blocked = enabled.filter((a) => !lacks(a) && usable(pool, a, family, now, hasToken) && atParallel(pool, a.name));
     if (blocked.length) {
       const rows = blocked.map((a) => accountInLoan(pool, a.name)
         ? `  ${a.name}: credential on loan, one run only`
@@ -149,8 +156,14 @@ export function chooseAccount(pool, { requested = 'auto', family, conversation =
         message: `every usable pool account is busy:\n${rows.join('\n')}\n` +
           'Wait for a run or loan to finish, or raise a limit with `accounts parallel <name> <n>`.' } };
     }
-    const cooling = enabled.filter((a) => activeCooldown(pool, a.name, family, now) || exhaustedSnapshot(pool, a.name, family, now));
+    const cooling = enabled.filter((a) => !lacks(a) && (activeCooldown(pool, a.name, family, now) || exhaustedSnapshot(pool, a.name, family, now)));
     if (cooling.length) return coolingError(pool, cooling, family, now);
+    const lacking = enabled.filter(lacks);
+    if (lacking.length) {
+      return { error: { reason: 'model_unavailable',
+        message: `no pool account offers ${family}: agy rejected it on ${lacking.map((a) => a.name).join(', ')} in the last day. ` +
+          'Choose another model (gemini-4-hydrogen is on every plan), or name an account with `--account <name>` to try it again.' } };
+    }
     return { error: { message: 'no pool account is ready: each enabled account needs login (see `accounts list`)' } };
   }
   candidates.sort(rank(pool, family, true));

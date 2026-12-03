@@ -49,15 +49,15 @@ const ACCOUNTS = {
 };
 
 export const MODELS = [
-  'gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-low',
-  'gemini-3.7-flash-high', 'gemini-3.7-flash-medium', 'gemini-3.7-flash-low',
-  'gemini-3.6-flash-high', 'gemini-3.6-flash-medium', 'gemini-3.6-flash-low',
-  'gemini-3.5-flash-high', 'gemini-3.5-flash-medium', 'gemini-3.5-flash-low',
-  'gemini-3.1-pro-high', 'gemini-3.1-pro-low', 'claude-sonnet-4-6', 'claude-opus-4-6-thinking', 'gpt-oss-120b-medium',
-  'flash', 'pro',
+  'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low',
+  'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low',
+  'gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low',
+  'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low',
+  'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low',
+  'gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon',
+  'hydrogen', 'neon', 'carbon',
 ];
-const FAMILIES = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.1-pro',
-  'claude-sonnet-4-6', 'claude-opus-4-6', 'gpt-oss-120b'];
+const FAMILIES = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'claude-opus-5-5', 'claude-sonnet-5-5'];
 const SHELLS = ['bash', 'zsh', 'fish', 'powershell'];
 
 /** Values of a flag: a list, or null when only files make sense (the shell
@@ -65,7 +65,7 @@ const SHELLS = ['bash', 'zsh', 'fish', 'powershell'];
 function flagValues(flag, ctx) {
   switch (flag) {
     case '--model': return MODELS;
-    case '--effort': return ['low', 'medium', 'high'];
+    case '--effort': return ['low', 'medium', 'high', 'xhigh'];
     case '--account': return ['auto', ...ctx.accounts()];
     case '--family': return FAMILIES;
     case '--hosts': return ctx.hosts();

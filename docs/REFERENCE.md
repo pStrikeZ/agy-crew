@@ -6,11 +6,11 @@ Back to the [README](../README.md). See the [Chinese reference](REFERENCE.zh-CN.
 
 | Persona (skill) | Companion mode | What it is | Default model | Profile | Execution |
 |---|---|---|---|---|---|
-| `ask` | `ask` | Cheap zero-tool one-shot Q&A (~3s); doubles as the post-install smoke test | `gemini-3.8-flash-low` | restricted (prompt-only) | synchronous — the answer comes back in the same call |
-| `staffer` | `staffer` | General-purpose delegation without a specialist role or fixed output format; shared operational guardrails still apply | `gemini-3.8-flash-medium` | unrestricted | background job — returns a job id |
-| `researcher` | `research` | Deep survey with cited sources and explicit unverified-claims marking | `gemini-3.8-flash-high` | unrestricted | background job — returns a job id |
-| `reviewer` | `review` | Second-opinion verifier, two flavors routed by subject: code review (severity-ranked findings with `file:line` refs) and general review (multi-angle challenge of a plan, design, or decision) | `gemini-3.8-flash-medium` | unrestricted | background job — returns a job id |
-| `implementer` | `implement` | Well-scoped coding task; agy edits the working tree and can perform explicitly requested Git delivery | `gemini-3.8-flash-high` | unrestricted | background job — returns a job id |
+| `ask` | `ask` | Cheap zero-tool one-shot Q&A (~3s); doubles as the post-install smoke test | `gemini-4-hydrogen-low` | restricted (prompt-only) | synchronous — the answer comes back in the same call |
+| `staffer` | `staffer` | General-purpose delegation without a specialist role or fixed output format; shared operational guardrails still apply | `gemini-4-hydrogen-medium` | unrestricted | background job — returns a job id |
+| `researcher` | `research` | Deep survey with cited sources and explicit unverified-claims marking | `gemini-4-hydrogen-high` | unrestricted | background job — returns a job id |
+| `reviewer` | `review` | Second-opinion verifier, two flavors routed by subject: code review (severity-ranked findings with `file:line` refs) and general review (multi-angle challenge of a plan, design, or decision) | `gemini-4-hydrogen-medium` | unrestricted | background job — returns a job id |
+| `implementer` | `implement` | Well-scoped coding task; agy edits the working tree and can perform explicitly requested Git delivery | `gemini-4-hydrogen-high` | unrestricted | background job — returns a job id |
 
 `lead` provides task orchestration guidance for the current agent, reusing the existing companion modes without adding a mode of its own; invoke `/agy-crew:lead` in Claude Code, `$agy-crew:lead` in Codex, `/skill:agy-crew-lead` in Pi, or `/agy-crew-lead` in OpenCode.
 
@@ -113,8 +113,8 @@ Caveat, stated plainly: **the exact project-settings file path is undocumented a
 |---|---|
 | `--conversation <id>` | resume a specific agy conversation |
 | `--continue` | reuse this mode's last conversation id from state |
-| `--model <id>` | explicit agy model (see `agy models`). Ids are effort-suffixed (`gemini-3.8-flash-low`); the companion normalizes bare families (`gemini-3.8-flash` + `--effort`) and the aliases `flash`/`pro`, and rejects unknown ids pre-flight |
-| `--effort low\|medium\|high` | shorthand for `gemini-3.8-flash-<effort>` |
+| `--model <id>` | explicit agy model (see `agy models`). Ids are effort-suffixed (`gemini-4-hydrogen-low`); the companion normalizes bare families (`gemini-4-hydrogen` + `--effort`) and the aliases `hydrogen`/`neon`/`carbon`, and rejects unknown ids pre-flight. Hydrogen is on every plan; Neon and Carbon only on some, and auto account selection moves a run off an account whose plan lacks the model |
+| `--effort low\|medium\|high\|xhigh` | shorthand for `gemini-4-hydrogen-<effort>` |
 | `--restricted` / `--unrestricted` | permission profile override (ignored by `ask`). `unrestricted` is the default for `staffer`/`research`/`review`/`implement`, so `--restricted` is the flag you actually reach for |
 | `--restrict <modes\|none>` | (setup) per-repo policy: the listed modes default to restricted in this repository; `none` clears it. See [Per-repo policy](#per-repo-policy-setup---restrict) |
 | `--json` | (review) schema-enforced JSON findings; default is free-form markdown. Meant for the code-review flavor |
@@ -266,7 +266,7 @@ Selection and the lease that marks the account busy are taken in one locked upda
 
 ### Model families, quota pools and cooldowns
 
-A **model family** is the model id without its trailing effort suffix (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`): `gemini-3.8-flash-low` belongs to `gemini-3.8-flash`. Cloud Code reports quota in two **quota pools**: `gemini` (families starting with `gemini`) and `other`.
+A **model family** is the model id without its trailing effort suffix (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`): `gemini-4-hydrogen-low` belongs to `gemini-4-hydrogen`. Cloud Code reports quota in two **quota pools**: `gemini` (families starting with `gemini`) and `other`.
 
 When a run fails with agy's quota error (`RESOURCE_EXHAUSTED` together with `Individual quota reached` or `Weekly quota reached`), the companion records a **cooldown keyed by account and quota pool** (`<name>|gemini` or `<name>|other`, so every Gemini family shares one). `retry_at` is the current time plus the parsed `Resets in` text (a sequence of `<n>d`, `h`, `m`, `s` tokens such as `2h3m`, `1d 4h` or `45s`), or plus **60 minutes** when the text cannot be parsed. Cooldowns expire on their own and can be cleared with `accounts cooldown clear`. The other quota pool on the same account stays usable. Cooldowns an older version recorded per model family move to their pool the next time the pool state is updated, keeping the one that ends last. `--family <f>` on the `cooldown` and `hold` commands takes any family or pool name; it is mapped to its pool.
 
@@ -307,7 +307,7 @@ The holder runs its own copy of the credential, so whether agy-crew's copy is di
 
 ### Interactive sessions
 
-`start [<name>] [--model <id>] [-- <agy args>...]` runs agy with the terminal attached, in the current directory, so you can use the pool by hand without signing in to agy yourself. Everything after `--` is passed to agy unchanged. `--model <id>` is passed on to agy as well (give it once, before or after `--`); its family decides which accounts have quota. Without one, the family of the default model (`gemini-3.8-flash`) is used. `start --help` prints the usage and the accounts with their email and state.
+`start [<name>] [--model <id>] [-- <agy args>...]` runs agy with the terminal attached, in the current directory, so you can use the pool by hand without signing in to agy yourself. Everything after `--` is passed to agy unchanged. `--model <id>` is passed on to agy as well (give it once, before or after `--`); its family decides which accounts have quota. Without one, the family of the default model (`gemini-4-hydrogen`) is used. `start --help` prints the usage and the accounts with their email and state.
 
 agy always runs in the **shared home** (`~/.agy-crew/shared/home`), a HOME that belongs to no account. Every pool account keeps its conversations in its own HOME, so a conversation started under one account cannot be resumed under another. The shared home's conversations stay put whichever account lends the credential, so `/resume` and `agy --continue` find them in every session. The accounts' own HOMEs are left to background runs, which need them to keep concurrent jobs apart.
 
@@ -438,11 +438,16 @@ Removed flags fail fast with a message naming the replacement. The deprecated pr
 
 Management commands (`status`, `wait`, `result`, `cancel`, `setup`) are untouched: their positional arguments are ids and values, and `wait <id> --timeout 30s` works exactly as before.
 
+## Gemini 4 defaults
+
+Google retired Gemini 3.x Flash and 3.1 Pro. Every persona now defaults to Gemini 4 Hydrogen, which every plan includes, at the same effort tiers as before (`ask`: low; `staffer` & `reviewer`: medium; `researcher` & `implementer`: high). `--effort` also takes `xhigh`, and `--model` takes the aliases `hydrogen`, `neon` and `carbon`; the `flash` and `pro` aliases are gone.
+
+When agy rejects a model as not in the account's plan, an auto-selected pool account is skipped for that model family for a day (`model_misses` in `pool.json`) and the run moves to the next account; it costs no quota, since agy refuses before sending anything. A named account, a conversation bound to its account, or a run with no pool account left reports agy's error, the models that account does offer (`agy models` run with the account's own environment) and the closest one, same effort first. The companion never switches models on its own.
+
 ## Migration from 0.4.5
 
 0.5.0 updates all persona defaults and the `flash` alias/`--effort` shorthand from Gemini 3.7 Flash to Gemini 3.8 Flash while preserving each persona effort tier (`ask`: low; `staffer` & `reviewer`: medium; `researcher` & `implementer`: high).
 
-If the installed `agy` CLI does not support Gemini 3.8 Flash, the companion fails clearly without silent fallback: it queries `agy models` and reports available models alongside the best same-effort compatible recommendation (e.g. `--model gemini-3.7-flash-high`), advising that updating `agy` is preferred to use the latest default.
 
 ## Windows support
 

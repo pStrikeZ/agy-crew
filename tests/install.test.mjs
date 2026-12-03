@@ -347,7 +347,7 @@ test('the installed fish completion answers', { skip: spawnSync('fish', ['--vers
     `set fish_complete_path ${path.join(sb.home, '.config', 'fish', 'completions')}; complete -C '${line}'`],
   { encoding: 'utf8', env: { ...process.env, HOME: sb.home, PATH: `${bin}${path.delimiter}${process.env.PATH}`, ...env(sb) } }).stdout.split('\n').filter(Boolean);
   assert.deepEqual(ask('agy-crew inspe'), ['inspect']);
-  assert.deepEqual(ask('agy-crew ask --effort '), ['high', 'low', 'medium']);
+  assert.deepEqual(ask('agy-crew ask --effort '), ['high', 'low', 'medium', 'xhigh']);
   assert.deepEqual(ask('agy-crew install --hosts claude,s'), ['claude,shared']);
 });
 

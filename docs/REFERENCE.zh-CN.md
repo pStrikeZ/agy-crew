@@ -8,11 +8,11 @@
 
 | 角色技能 | companion 命令 | 用途 | 默认模型 | 执行方式 |
 | --- | --- | --- | --- | --- |
-| `ask` | `ask` | 不使用工具的单轮问答，也可用于安装后的简单验证 | `gemini-3.8-flash-low` | 同步返回答案 |
-| `staffer` | `staffer` | 通用任务，由任务描述决定具体工作 | `gemini-3.8-flash-medium` | 返回后台任务 ID |
-| `researcher` | `research` | 调研并引用来源，注明尚未验证的结论 | `gemini-3.8-flash-high` | 返回后台任务 ID |
-| `reviewer` | `review` | 审查代码、方案或决策 | `gemini-3.8-flash-medium` | 返回后台任务 ID |
-| `implementer` | `implement` | 完成范围明确的编码任务 | `gemini-3.8-flash-high` | 返回后台任务 ID |
+| `ask` | `ask` | 不使用工具的单轮问答，也可用于安装后的简单验证 | `gemini-4-hydrogen-low` | 同步返回答案 |
+| `staffer` | `staffer` | 通用任务，由任务描述决定具体工作 | `gemini-4-hydrogen-medium` | 返回后台任务 ID |
+| `researcher` | `research` | 调研并引用来源，注明尚未验证的结论 | `gemini-4-hydrogen-high` | 返回后台任务 ID |
+| `reviewer` | `review` | 审查代码、方案或决策 | `gemini-4-hydrogen-medium` | 返回后台任务 ID |
+| `implementer` | `implement` | 完成范围明确的编码任务 | `gemini-4-hydrogen-high` | 返回后台任务 ID |
 
 `lead` 为当前主 agent 提供任务编排指导，复用现有 companion 模式，没有自己的运行模式；Claude Code 使用 `/agy-crew:lead`，Codex 使用 `$agy-crew:lead`，Pi 使用 `/skill:agy-crew-lead`，OpenCode 使用 `/agy-crew-lead`。
 
@@ -116,8 +116,8 @@ agy 还有与 `--project` 体系关联的项目级权限规则，可以将权限
 | --- | --- |
 | `--conversation <id>` | 继续指定的 agy 会话 |
 | `--continue` | 继续状态记录中该模式最近一次会话 |
-| `--model <id>` | 指定模型，可用 `agy models` 查看可用 ID。模型 ID 带有推理强度后缀，如 `gemini-3.8-flash-low`；companion 也能补全模型系列名与 `flash`、`pro` 别名，未知 ID 会在启动前报错 |
-| `--effort low\|medium\|high` | 指定推理强度，是 `gemini-3.8-flash-<effort>` 的简写 |
+| `--model <id>` | 指定模型，可用 `agy models` 查看可用 ID。模型 ID 带有推理强度后缀，如 `gemini-4-hydrogen-low`；companion 也能补全模型系列名与 `hydrogen`、`neon`、`carbon` 别名，未知 ID 会在启动前报错。所有套餐都有 Hydrogen，Neon 和 Carbon 只有部分套餐有；自动选号时，账号的套餐没有所需模型就会换下一个账号 |
+| `--effort low\|medium\|high\|xhigh` | 指定推理强度，是 `gemini-4-hydrogen-<effort>` 的简写 |
 | `--restricted` / `--unrestricted` | 覆盖本次运行的权限配置；`ask` 会忽略这两个参数 |
 | `--restrict <modes\|none>` | 用于 `setup`，设置或清除[仓库默认权限](#按仓库设置默认权限) |
 | `--json` | 用于代码审查，按指定结构返回 JSON 格式的问题列表；默认使用 Markdown |
@@ -316,7 +316,7 @@ review --prompt "Review the patch at /tmp/change.patch"
 
 ### 模型家族、配额池与冷却
 
-**模型家族**是去掉末尾推理强度后缀（`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）的模型 ID：`gemini-3.8-flash-low` 属于 `gemini-3.8-flash`。Cloud Code 把配额分成两个**配额池**：`gemini`（以 `gemini` 开头的家族）和 `other`。
+**模型家族**是去掉末尾推理强度后缀（`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）的模型 ID：`gemini-4-hydrogen-low` 属于 `gemini-4-hydrogen`。Cloud Code 把配额分成两个**配额池**：`gemini`（以 `gemini` 开头的家族）和 `other`。
 
 任务因 agy 的配额错误失败时（`RESOURCE_EXHAUSTED`，并带有 `Individual quota reached` 或 `Weekly quota reached`），companion 会记录一条**以账号和配额池为键的冷却**（键为 `<账号>|gemini` 或 `<账号>|other`，所有 Gemini 家族共用一条）。`retry_at` 为当前时间加上解析到的 `Resets in` 时长（由 `<n>d`、`h`、`m`、`s` 片段组成，如 `2h3m`、`1d 4h`、`45s`）；无法解析时加 **60 分钟**。冷却到期后自动失效，也可以用 `accounts cooldown clear` 清除。同一账号上的其他模型家族不受影响。
 
@@ -357,7 +357,7 @@ agy-crew 之外的进程如果用某个池账号凭据的副本运行 agy，可�
 
 ### 交互式会话
 
-`start [<name>] [--model <id>] [--real-home|--shared-home] [-- <agy args>...]` 在当前目录、连接当前终端运行 agy，这样不用自己登录 agy 就能手动使用账号池。`--` 之后的参数原样传给 agy。`--model <id>` 也会传给 agy（只能给一次，写在 `--` 前后均可），并由它的模型家族决定哪些账号有额度；不给时使用默认模型的家族（`gemini-3.8-flash`）。`start --help` 输出用法以及各账号的邮箱和状态。
+`start [<name>] [--model <id>] [--real-home|--shared-home] [-- <agy args>...]` 在当前目录、连接当前终端运行 agy，这样不用自己登录 agy 就能手动使用账号池。`--` 之后的参数原样传给 agy。`--model <id>` 也会传给 agy（只能给一次，写在 `--` 前后均可），并由它的模型家族决定哪些账号有额度；不给时使用默认模型的家族（`gemini-4-hydrogen`）。`start --help` 输出用法以及各账号的邮箱和状态。
 
 agy 始终运行在**共享 home**（`~/.agy-crew/shared/home`）中，这个 HOME 不属于任何账号。每个池账号的对话都存在它自己的 HOME 里，所以在一个账号下开的对话无法在另一个账号下恢复；共享 home 里的对话则不论由哪个账号出借凭据都留在原处，每次会话里 `/resume` 和 `agy --continue` 都能找到。各账号自己的 HOME 留给后台任务，它们需要靠各自的 HOME 把并发任务隔开。
 
@@ -530,11 +530,16 @@ AGY 会读取工作区中的 `AGENTS.md`、`GEMINI.md` 和 `.agents/rules/*.md`�
 
 旧的位置参数正文会直接报错，`--prompt-file` 和 `--stdin` 仍然可用。管理命令中的位置参数是任务 ID 或其他取值，不受这项变化影响，例如 `wait <id> --timeout 30s` 仍按原方式执行。
 
+## 默认模型换到 Gemini 4
+
+Google 已经退役 Gemini 3.x Flash 和 3.1 Pro。各角色的默认模型改为所有套餐都有的 Gemini 4 Hydrogen，推理强度不变：`ask` 为 low，`staffer` 和 `reviewer` 为 medium，`researcher` 和 `implementer` 为 high。`--effort` 新增 `xhigh`；`--model` 接受 `hydrogen`、`neon`、`carbon` 别名，`flash` 和 `pro` 别名已移除。
+
+如果 agy 因为账号套餐里没有某个模型而拒绝运行，自动选中的池账号会在一天内不再被选来跑这个模型家族（记录在 `pool.json` 的 `model_misses`），任务换下一个账号继续。agy 在发送请求前就会拒绝，所以不消耗额度。指定账号、已绑定账号的会话，或者池里没有其他账号可换时，companion 会报告 agy 的错误，用该账号自己的环境查询 `agy models` 列出它能用的模型，并推荐最接近的一个（优先相同推理强度）。companion 不会自行改用别的模型。
+
 ## 从 0.4.5 迁移
 
 0.5.0 将各角色的默认模型，以及 `flash` 别名和 `--effort` 简写，从 Gemini 3.7 Flash 调整为 Gemini 3.8 Flash。推理强度保持不变：`ask` 为 low，`staffer` 和 `reviewer` 为 medium，`researcher` 和 `implementer` 为 high。
 
-如果已安装的 AGY 不支持默认模型，companion 会报错，不会自动换成别的模型。它会查询 `agy models`，列出可用 ID，并推荐相同推理强度的兼容选项，例如 `--model gemini-3.7-flash-high`。你可以显式指定兼容模型，也可以更新 AGY 后再使用默认值。
 
 ## Windows 支持
 

@@ -12,7 +12,7 @@ export const globalHomeOf = (sb) => path.join(sb.home, '.agy-crew');
 export const poolFile = (sb) => path.join(globalHomeOf(sb), 'pool.json');
 export const accountHomeOf = (sb, name) => path.join(globalHomeOf(sb), 'accounts', name, 'home');
 export const tokenFileOf = (sb, name) => path.join(accountHomeOf(sb, name), '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
-export const FAMILY = 'gemini-3.8-flash';
+export const FAMILY = 'gemini-4-hydrogen'; // the default model's family
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 export const tokenJson = (email, extra = {}) => ({
@@ -75,6 +75,7 @@ export function runAsync(sb, args, extraEnv = {}) {
       env: { ...process.env, HOME: sb.home, USERPROFILE: sb.home, AGY_CREW_HOME: globalHomeOf(sb), AGY_BIN: FAKE_AGY, FAKE_AGY_ARGV_FILE: sb.argvFile, FAKE_AGY_SLEEP_MS: '50', ...extraEnv },
     });
     let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8'); // never split a multi-byte character
     child.stdout.on('data', (c) => { stdout += c; });
     child.stderr.on('data', (c) => { stderr += c; });
     child.on('error', reject);

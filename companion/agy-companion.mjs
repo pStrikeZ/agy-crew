@@ -42,8 +42,9 @@
  *   --job <id>            continue a specific job with its original configuration
  *   --conversation <id>   resume a specific agy conversation
  *   --continue            reuse the last conversation id for this mode
- *   --model <id>          explicit agy model id (overrides --effort)
- *   --effort <l|m|h>      low|medium|high → gemini-3.8-flash-<effort>
+ *   --model <id>          explicit agy model id or alias (hydrogen, neon, carbon;
+ *                         the alias takes --effort)
+ *   --effort <level>      low|medium|high|xhigh → gemini-4-hydrogen-<effort>
  *   --account <a>         auto (default) | live | <pool account name>; with an empty
  *                         pool every run uses your own (live) agy login
  *   --restricted          hardening opt-in: keep agy's permission enforcement
@@ -116,7 +117,7 @@ import { withStateLock, replaceFile, readTextRetry } from './state-lock.mjs';
 import { cmdAccounts, cmdStart, poolSettingsFiles } from './accounts.mjs';
 import { cmdOmp } from './omp.mjs';
 import { maybeNotifyUpdate, isInteractiveUpdateCheck } from './update-check.mjs';
-import { acquireRun, boundAccount, preflight, recordCooldown, markAuthError } from './pool/lease.mjs';
+import { acquireRun, boundAccount, preflight, recordCooldown, recordModelMiss, markAuthError } from './pool/lease.mjs';
 import { classifyFailureText, isCooldownReason, modelFamily } from './pool/results.mjs';
 import { loadPool, updatePool, poolExists } from './pool/state.mjs';
 
@@ -137,11 +138,11 @@ const MODES = ['staffer', 'research', 'review', 'implement', 'ask'];
 
 const DEFAULTS = {
   model: {
-    staffer: 'gemini-3.8-flash-medium',
-    research: 'gemini-3.8-flash-high',
-    review: 'gemini-3.8-flash-medium',
-    implement: 'gemini-3.8-flash-high',
-    ask: 'gemini-3.8-flash-low',
+    staffer: 'gemini-4-hydrogen-medium',
+    research: 'gemini-4-hydrogen-high',
+    review: 'gemini-4-hydrogen-medium',
+    implement: 'gemini-4-hydrogen-high',
+    ask: 'gemini-4-hydrogen-low',
   },
   // Every tool-using mode is unrestricted by default: headless agy denies
   // unlisted tool calls, so a restricted default made research/review come
@@ -160,25 +161,23 @@ const DEFAULTS = {
   background: { staffer: true, research: true, review: true, implement: true, ask: false },
 };
 
-// agy only accepts effort-suffixed model ids; bare family names are rejected
-// with status ERROR ("--model gemini-3.8-flash requires --effort").
-// Known ids from `agy models` (v1.1.13):
-const KNOWN_MODELS = new Set([
-  'gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-low',
-  'gemini-3.7-flash-high', 'gemini-3.7-flash-medium', 'gemini-3.7-flash-low',
-  'gemini-3.6-flash-high', 'gemini-3.6-flash-medium', 'gemini-3.6-flash-low',
-  'gemini-3.5-flash-high', 'gemini-3.5-flash-medium', 'gemini-3.5-flash-low',
-  'gemini-3.1-pro-high', 'gemini-3.1-pro-low',
-  'claude-sonnet-4-6', 'claude-opus-4-6-thinking', 'gpt-oss-120b-medium',
-]);
+// agy only accepts effort-suffixed model ids for these families; bare family
+// names are rejected. Gemini 4 Hydrogen is on every plan; Neon and Carbon only on
+// some, so the pool moves a run off an account that lacks them.
+// Known ids from `agy models` (agy 1.5.21, 2026-12):
 const MODEL_FAMILIES = {
-  'gemini-3.8-flash': ['low', 'medium', 'high'],
-  'gemini-3.7-flash': ['low', 'medium', 'high'],
-  'gemini-3.6-flash': ['low', 'medium', 'high'],
-  'gemini-3.5-flash': ['low', 'medium', 'high'],
-  'gemini-3.1-pro': ['low', 'high'],
+  'gemini-4-hydrogen': ['low', 'medium', 'high', 'xhigh'],
+  'gemini-4-neon': ['low', 'medium', 'high', 'xhigh'],
+  'gemini-4-carbon': ['low', 'medium', 'high'],
+  'claude-opus-5-5': ['low', 'medium', 'high'],
+  'claude-sonnet-5-5': ['low', 'medium', 'high'],
 };
-const MODEL_ALIASES = { flash: 'gemini-3.8-flash', pro: 'gemini-3.1-pro' };
+const KNOWN_MODELS = new Set([
+  ...Object.entries(MODEL_FAMILIES).flatMap(([family, efforts]) => efforts.map((e) => `${family}-${e}`)),
+  'gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon',
+]);
+const MODEL_ALIASES = { hydrogen: 'gemini-4-hydrogen', neon: 'gemini-4-neon', carbon: 'gemini-4-carbon' };
+const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 
 /** Normalize a user-supplied --model value to an id agy accepts, or die
  *  pre-flight with a helpful message. Never lets a bare family reach agy. */
@@ -189,7 +188,7 @@ function normalizeModel(raw, effort) {
   if (efforts) {
     let e = effort || 'medium';
     if (!efforts.includes(e)) {
-      // e.g. gemini-3.1-pro has no medium: fall back to its highest tier
+      // e.g. gemini-4-carbon has no xhigh: fall back to its highest tier
       const fallback = efforts[efforts.length - 1];
       process.stderr.write(`${PRODUCT}: ${name} has no "${e}" effort; using ${name}-${fallback}\n`);
       e = fallback;
@@ -197,12 +196,12 @@ function normalizeModel(raw, effort) {
     return `${name}-${e}`;
   }
   // future-tolerance: pass through anything already effort-suffixed
-  if (/-(low|medium|high|thinking)$/.test(name)) return name;
+  if (/-(low|medium|high|xhigh|thinking)$/.test(name)) return name;
   die(
     `unknown model id "${raw}". agy needs effort-suffixed ids, e.g. ` +
-      `gemini-3.8-flash-low|medium|high, gemini-3.1-pro-low|high. ` +
-      `Aliases accepted here: "flash" (gemini-3.8-flash), "pro" (gemini-3.1-pro), ` +
-      `optionally combined with --effort. Run \`agy models\` for the full list.`
+      `gemini-4-hydrogen-low|medium|high|xhigh, gemini-4-neon-low|medium|high|xhigh, gemini-4-carbon-low|medium|high. ` +
+      `Aliases accepted here: "hydrogen", "neon", "carbon", optionally combined with --effort. ` +
+      `Gemini 3.x Flash and 3.1 Pro are retired. Run \`agy models\` for the full list.`
   );
 }
 
@@ -624,13 +623,16 @@ function durationToMs(d) {
 }
 
 
-function queryAgyModels() {
+/** `agy models` as { id, desc } rows. Run with the account's environment: each
+ *  pool account has its own plan and so its own catalog. */
+function queryAgyModels(env) {
   try {
     const agy = agyCommand(['models']);
     const r = spawnSync(agy.cmd, agy.args, {
       encoding: 'utf8',
-      timeout: 10_000,
+      timeout: 30_000,
       windowsHide: true,
+      env,
     });
     if (r.error) {
       return { ok: false, error: r.error.message };
@@ -638,20 +640,12 @@ function queryAgyModels() {
     if (r.status !== 0) {
       return { ok: false, error: (r.stderr || '').trim() || `exit ${r.status}` };
     }
-    const stdout = (r.stdout || '').trim();
-    if (!stdout) {
-      return { ok: false, error: 'empty output from `agy models`' };
-    }
-    const lines = stdout.split('\n').map((l) => l.trim()).filter(Boolean);
     const models = [];
-    for (const line of lines) {
-      if (/^fetching/i.test(line)) continue;
-      const parts = line.split(/\s+/);
-      const id = parts[0];
-      const desc = parts.slice(1).join(' ');
-      if (id) {
-        models.push({ id, desc });
-      }
+    // agy redraws a spinner with \r while it fetches; keep only "<id>  <description>" rows
+    for (const raw of (r.stdout || '').split(/\r\n|\n|\r/)) {
+      const line = raw.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim();
+      const m = /^([a-z][a-z0-9.]*(?:-[a-z0-9.]+)+)(?:\s+(.*))?$/.exec(line);
+      if (m && !/^fetching/i.test(line)) models.push({ id: m[1], desc: (m[2] || '').trim() });
     }
     if (models.length === 0) {
       return { ok: false, error: 'no models found in `agy models` output' };
@@ -662,61 +656,39 @@ function queryAgyModels() {
   }
 }
 
+/** The closest model this catalog has: the same effort first, Hydrogen (on every
+ *  plan) before Neon and Carbon; xhigh steps down to high. */
 function recommendCompatibleModel(requestedModel, availableModelIds) {
-  const effortMatch = requestedModel ? requestedModel.match(/-(low|medium|high)$/) : null;
-  const effort = effortMatch ? effortMatch[1] : null;
-
-  if (effort) {
-    const sameEffort = availableModelIds.filter((id) => id.endsWith(`-${effort}`));
-    if (sameEffort.length > 0) {
-      const flashOrder = [
-        `gemini-3.8-flash-${effort}`,
-        `gemini-3.7-flash-${effort}`,
-        `gemini-3.6-flash-${effort}`,
-        `gemini-3.5-flash-${effort}`,
-      ];
-      for (const candidate of flashOrder) {
-        if (sameEffort.includes(candidate) && candidate !== requestedModel) {
-          return candidate;
-        }
-      }
-      const otherFlash = sameEffort.find((id) => id.includes('flash') && id !== requestedModel);
-      if (otherFlash) return otherFlash;
-
-      const proOrder = [`gemini-3.1-pro-${effort}`];
-      for (const candidate of proOrder) {
-        if (sameEffort.includes(candidate) && candidate !== requestedModel) {
-          return candidate;
-        }
-      }
-      const otherSameEffort = sameEffort.find((id) => id !== requestedModel);
-      if (otherSameEffort) return otherSameEffort;
-    }
+  const others = availableModelIds.filter((id) => id !== requestedModel);
+  const effort = /-(low|medium|high|xhigh)$/.exec(requestedModel || '')?.[1] || null;
+  const families = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'];
+  for (const e of effort === 'xhigh' ? ['xhigh', 'high'] : effort ? [effort] : []) {
+    for (const family of families) if (others.includes(`${family}-${e}`)) return `${family}-${e}`;
+    const sameEffort = others.find((id) => id.endsWith(`-${e}`));
+    if (sameEffort) return sameEffort;
   }
-
-  const anyFlash = availableModelIds.find((id) => id.includes('flash') && id !== requestedModel);
-  if (anyFlash) return anyFlash;
-
-  return availableModelIds.find((id) => id !== requestedModel) || null;
+  return others.find((id) => id.startsWith('gemini-4-hydrogen-')) || others[0] || null;
 }
 
 function isUnsupportedModelError(errText) {
   if (!errText) return false;
-  if (/auth|login|credential|unauthorized|401|403/i.test(errText)) return false;
-  if (/quota|rate.?limit|resource.?exhausted|429/i.test(errText)) return false;
-  if (/network|econnrefused|enotfound|fetch failed|socket|eai_again/i.test(errText)) return false;
-  if (/requires --effort/i.test(errText)) return false;
+  // agy appends "Available models:" and their names; only the error itself decides
+  const head = String(errText).split(/\n\s*Available models:/i)[0];
+  if (/auth|login|credential|unauthorized|401|403/i.test(head)) return false;
+  if (/quota|rate.?limit|resource.?exhausted|429/i.test(head)) return false;
+  if (/network|econnrefused|enotfound|fetch failed|socket|eai_again/i.test(head)) return false;
+  if (/requires --effort/i.test(head)) return false;
   return (
-    /not recognized as a known model/i.test(errText) ||
-    /unknown model/i.test(errText) ||
-    /unsupported model/i.test(errText) ||
-    /invalid model selection/i.test(errText) ||
-    /model .* (not found|is not supported|is not available|is not recognized)/i.test(errText)
+    /not recognized as a known model/i.test(head) ||
+    /unknown model/i.test(head) ||
+    /unsupported model/i.test(head) ||
+    /invalid model selection/i.test(head) ||
+    /model .* (not found|is not supported|is not available|is not recognized)/i.test(head)
   );
 }
 
-function handleUnsupportedModel({ requestedModel, errText, originalError, convNote }) {
-  const discovery = queryAgyModels();
+function handleUnsupportedModel({ requestedModel, errText, originalError, convNote, env }) {
+  const discovery = queryAgyModels(env);
   let msg = `agy reported an unsupported-model error for requested model "${requestedModel}".\n`;
   if (originalError) {
     msg += `agy error: ${originalError}\n`;
@@ -725,8 +697,7 @@ function handleUnsupportedModel({ requestedModel, errText, originalError, convNo
   if (!discovery.ok) {
     msg +=
       `Model discovery via \`agy models\` failed (${discovery.error}).\n` +
-      `Please run \`agy models\` to check available models.\n` +
-      `Updating agy is preferred to use the latest default (gemini-3.8-flash).`;
+      `Run \`agy models\` to check available models; gemini-4-hydrogen is the default.`;
     die(msg + (convNote || ''));
   }
 
@@ -734,15 +705,14 @@ function handleUnsupportedModel({ requestedModel, errText, originalError, convNo
   const best = recommendCompatibleModel(requestedModel, availableIds);
 
   msg +=
-    `Available models (from \`agy models\`):\n` +
+    `Available models on this account (from \`agy models\`):\n` +
     discovery.models.map((m) => `  ${m.id}${m.desc ? `\t${m.desc}` : ''}`).join('\n') +
     '\n\n';
 
   if (best) {
-    msg += `Best same-effort compatible recommendation: --model ${best}\n`;
+    msg += `Closest available model: --model ${best}\n`;
   }
-  msg += `Updating agy is preferred to use the latest default (gemini-3.8-flash).`;
-  die(msg + (convNote || ''));
+  die(msg.trimEnd() + (convNote || ''));
 }
 
 function queryAgyVersion() {
@@ -757,7 +727,8 @@ function queryAgyVersion() {
 }
 
 function unsupportedCliHint(text, version) {
-  const flag = /(?:unknown|unrecognized|unsupported|not defined)[^\n]{0,80}[-]{1,2}(?:output-format|print-timeout|add-dir|json-schema|dangerously-skip-permissions|conversation|model)\b/i;
+  // (?<![\w-]) keeps "unsupported-model" in our own messages from reading as a rejected --model
+  const flag = /(?:unknown|unrecognized|unsupported|not defined)[^\n]{0,80}(?<![\w-])-{1,2}(?:output-format|print-timeout|add-dir|json-schema|dangerously-skip-permissions|conversation|model)\b/i;
   const format = /(?:invalid|unsupported|unknown)[^\n]{0,60}(?:output.format|stream-json)|(?:output.format|stream-json)[^\n]{0,60}(?:not supported|unsupported|invalid)/i;
   if (!flag.test(text || '') && !format.test(text || '')) return null;
   const detected = version === undefined ? queryAgyVersion() : version;
@@ -821,6 +792,7 @@ function runAgy(invoke) {
           requestedModel: model,
           errText,
           originalError: stderr || stdout,
+          env: invoke.env,
         });
       }
       let msg =
@@ -872,7 +844,7 @@ function isResponseTimeout(payload, native) {
  *                                    --restricted run gets the setup hint
  *                                    (unrestricted runs have no rules to fix).
  */
-function triageResult({ payload, stderr, exit, agy }, mode, profile, profileSource, requestedModel) {
+function triageResult({ payload, stderr, exit, agy, env }, mode, profile, profileSource, requestedModel) {
   const status = (payload.status || '').toUpperCase();
   const response = (payload.response || '').trim();
   const denied = agy?.denied_actions?.join(', ') || '';
@@ -907,6 +879,7 @@ function triageResult({ payload, stderr, exit, agy }, mode, profile, profileSour
         errText,
         originalError: payload.error || stderr,
         convNote,
+        env,
       });
     }
 
@@ -917,10 +890,10 @@ function triageResult({ payload, stderr, exit, agy }, mode, profile, profileSour
     const hints = [];
     const nativeError = agy.errors?.at(-1);
     if (!nativeError && /model|effort/i.test(errText)) {
-      hints.push('invalid model id (agy needs effort-suffixed ids, e.g. gemini-3.8-flash-low — run `agy models`)');
+      hints.push('invalid model id (agy needs effort-suffixed ids, e.g. gemini-4-hydrogen-low — run `agy models`)');
     }
     if (nativeError ? ['UNAUTHENTICATED', 'PERMISSION_DENIED'].includes(nativeError.status) : /auth|login|credential|unauthorized|401|403/i.test(errText)) {
-      hints.push('expired auth (run `agy` interactively once to re-login)');
+      hints.push(`expired auth (a pool account: \`${PRODUCT} accounts login <name>\`; your own login: run \`agy\` interactively once)`);
     }
     if (nativeError ? nativeError.status === 'RESOURCE_EXHAUSTED' : /quota|rate.?limit|resource.?exhausted|429/i.test(errText)) {
       hints.push('exhausted quota');
@@ -1007,14 +980,14 @@ function resolveRun(mode, opts, priorJob = null) {
   }
 
   // model / effort
-  if (opts.effort && !['low', 'medium', 'high'].includes(opts.effort)) {
-    die('--effort must be low|medium|high');
+  if (opts.effort && !EFFORTS.includes(opts.effort)) {
+    die(`--effort must be ${EFFORTS.join('|')}`);
   }
   let model;
   if (opts.model) {
     model = normalizeModel(opts.model, opts.effort);
   } else if (opts.effort) {
-    model = `gemini-3.8-flash-${opts.effort}`;
+    model = `gemini-4-hydrogen-${opts.effort}`;
   } else {
     model = DEFAULTS.model[mode];
   }
@@ -1273,6 +1246,8 @@ async function invokeOnce(invoke, execution) {
     if (!kind) throw error;
     return { error, failure: { kind, text } };
   }
+  // The account's environment, for asking its model catalog; never serialized.
+  Object.defineProperty(result, 'env', { value: invoke.env, enumerable: false });
   return { result, failure: resultFailure(result) };
 }
 
@@ -1307,6 +1282,7 @@ function latestConversation(jobId) {
 async function runWithPool(resolved, invoke, opts, execution, untouched = () => false) {
   const family = modelFamily(resolved.model);
   const original = { prompt: invoke.prompt, conversation: invoke.conversation };
+  let misses = 0;
   for (let retries = 0; ; retries++) {
     const got = acquireRun({ requested: resolved.account_request, family, conversation: invoke.conversation, jobId: opts.jobId });
     if (got.error) {
@@ -1336,6 +1312,14 @@ async function runWithPool(resolved, invoke, opts, execution, untouched = () => 
       markAuthError(credit, failure.text);
       if (error) rethrow(error);
       return { result, held }; // triage reports it with its usual message
+    }
+    if (failure.kind === 'model_unavailable') {
+      // This account's plan lacks the model; agy refused before sending anything.
+      // Auto selection moves to another account; a named or bound one reports it.
+      recordModelMiss(credit, family, failure.text);
+      if (held.auto && !held.lender && !invoke.conversation && ++misses < loadPool().accounts.length) { retries--; continue; }
+      if (error) rethrow(error);
+      return { result, held };
     }
     const unavailable = failure.kind === 'upstream_unavailable';
     const cooldown = recordCooldown(credit, family, failure.text, opts.jobId, failure.kind);
@@ -1557,7 +1541,7 @@ async function workerMain(jobId) {
       }).catch((error) => {
         if (error.reason === 'missing_result' && isUnsupportedModelError(error.diagnosticText || '')) {
           if (!error.agy?.errors?.length) {
-            try { handleUnsupportedModel({ requestedModel: invoke.model, errText: error.diagnosticText, originalError: error.diagnosticText }); }
+            try { handleUnsupportedModel({ requestedModel: invoke.model, errText: error.diagnosticText, originalError: error.diagnosticText, env: invoke.env }); }
             catch (diagnostic) { diagnostic.agy = error.agy; throw diagnostic; }
           }
         }
@@ -2248,7 +2232,7 @@ Run a task in the current repository
                                             follow up on an earlier conversation
   restart <job>                             rerun a job from its stored spec
   Task text comes from exactly one of --prompt <text>, --prompt-file <path>, --stdin.
-  Flags: --model <id> --effort <l|m|h> --timeout <dur> --account <auto|live|name>
+  Flags: --model <id> --effort <low|medium|high|xhigh> --timeout <dur> --account <auto|live|name>
          --restricted|--unrestricted --json (review)
 
 Jobs

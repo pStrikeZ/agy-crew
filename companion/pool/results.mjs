@@ -2,7 +2,7 @@
 
 const EFFORT_SUFFIX = /-(minimal|low|medium|high|xhigh|max)$/;
 
-/** gemini-3.8-flash-low -> gemini-3.8-flash */
+/** gemini-4-hydrogen-low -> gemini-4-hydrogen */
 export function modelFamily(model) {
   return String(model || '').replace(EFFORT_SUFFIX, '');
 }
@@ -36,15 +36,23 @@ export function isUpstreamUnavailable(text) {
   return (t.includes('unavailable') && t.includes('503')) || t.includes('no capacity available');
 }
 
+/** agy rejects a model this account's plan does not include before sending anything:
+ *  "invalid model selection (...): model X is not recognized as a known model". */
+export function isModelUnavailable(text) {
+  const t = String(text || '').toLowerCase();
+  return t.includes('not recognized as a known model') || t.includes('invalid model selection');
+}
+
 /** Failures that park an account for a model family: out of quota, or the
  *  upstream has no capacity. */
 export const isCooldownReason = (reason) => reason === 'quota_exhausted' || reason === 'upstream_unavailable';
 
-/** 'quota_exhausted' | 'authentication_failed' | 'upstream_unavailable' | null */
+/** 'quota_exhausted' | 'authentication_failed' | 'upstream_unavailable' | 'model_unavailable' | null */
 export function classifyFailureText(text) {
   if (isQuotaExhausted(text)) return 'quota_exhausted';
   if (isAuthFailed(text)) return 'authentication_failed';
   if (isUpstreamUnavailable(text)) return 'upstream_unavailable';
+  if (isModelUnavailable(text)) return 'model_unavailable';
   return null;
 }
 

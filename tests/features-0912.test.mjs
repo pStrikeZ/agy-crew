@@ -98,7 +98,7 @@ test('completion: commands, subcommands, flags and flag values', () => {
   assert.ok(complete(sb, 'accounts', 're').includes('rename'));
   assert.ok(complete(sb, 'accounts', 're').includes('refresh-email'));
   assert.deepEqual(complete(sb, 'research', '--mo'), ['--model']);
-  assert.deepEqual(complete(sb, 'research', '--model', 'gemini-3.1'), ['gemini-3.1-pro-high', 'gemini-3.1-pro-low']);
+  assert.deepEqual(complete(sb, 'research', '--model', 'gemini-4-c'), ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low']);
   assert.deepEqual(complete(sb, 'ask', '--account', 's'), ['spare']);
   assert.deepEqual(complete(sb, 'ask', '--account', ''), ['auto', 'work', 'spare']);
   assert.deepEqual(complete(sb, 'accounts', 'rename', 'w'), ['work']);

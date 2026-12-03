@@ -42,6 +42,11 @@
  *                            omits the conversation id, and
  *                            FAKE_AGY_UNAVAILABLE_WRITE=<name> first creates
  *                            that file in the cwd, as if agy had edited
+ *   FAKE_AGY_MODELS_BY_EMAIL  `models` output per $HOME token email (JSON object)
+ *   FAKE_AGY_NO_MODEL_EMAILS  comma list: runs whose $HOME token email is listed
+ *                            answer like agy 1.5.21 when the plan lacks the model
+ *                            (ERROR, empty conversation id, finished_reason error,
+ *                            exit 1, "Available models" on stderr)
  *   FAKE_AGY_USAGE           `-p /usage` answer: a JSON array of usage groups, or
  *                            {"by_email": {"<email>": [...groups]}} to answer per
  *                            account (default: one gemini group at 75%/50%);
@@ -116,21 +121,24 @@ if (argv[0] === 'models' || argv.includes('models')) {
     process.stderr.write(process.env.FAKE_AGY_MODELS_ERROR + '\n');
     process.exit(Number(process.env.FAKE_AGY_MODELS_EXIT || 1));
   }
+  const byEmail = process.env.FAKE_AGY_MODELS_BY_EMAIL ? JSON.parse(process.env.FAKE_AGY_MODELS_BY_EMAIL)[tokenEmail()] : undefined;
   const defaultModels =
-    process.env.FAKE_AGY_MODELS_OUTPUT ??
+    byEmail ?? process.env.FAKE_AGY_MODELS_OUTPUT ??
     [
-      'Fetching available models...',
-      'gemini-3.8-flash-high\tGemini 3.8 Flash (High)',
-      'gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)',
-      'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)',
-      'gemini-3.7-flash-high\tGemini 3.7 Flash (High)',
-      'gemini-3.7-flash-medium\tGemini 3.7 Flash (Medium)',
-      'gemini-3.7-flash-low\tGemini 3.7 Flash (Low)',
-      'gemini-3.6-flash-high\tGemini 3.6 Flash (High)',
-      'gemini-3.6-flash-medium\tGemini 3.6 Flash (Medium)',
-      'gemini-3.6-flash-low\tGemini 3.6 Flash (Low)',
-      'gemini-3.1-pro-high\tGemini 3.1 Pro (High)',
-      'gemini-3.1-pro-low\tGemini 3.1 Pro (Low)',
+      '\r⠋ Fetching available models...\r\x1b[K',
+      'gemini-4-neon-high\tGemini 4 Neon (High)',
+      'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)',
+      'gemini-4-neon-medium\tGemini 4 Neon (Medium)',
+      'gemini-4-neon-low\tGemini 4 Neon (Low)',
+      'gemini-4-carbon-medium\tGemini 4 Carbon (Medium)',
+      'gemini-4-carbon-high\tGemini 4 Carbon (High)',
+      'gemini-4-carbon-low\tGemini 4 Carbon (Low)',
+      'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)',
+      'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)',
+      'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)',
+      'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)',
+      'gemini-pro-orchestrator\tOrchestrator (Carbon)',
+      'claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)',
     ].join('\n');
   process.stdout.write(defaultModels + '\n');
   process.exit(0);
@@ -168,7 +176,7 @@ if (pIndex >= 0 && argv[pIndex + 1] === '/usage') {
   }
   if (logIndex >= 0 && !listed('FAKE_AGY_USAGE_KEYRING')) fs.writeFileSync(argv[logIndex + 1], 'Using file-based token storage\n');
   const bucket = (id, window, remaining_fraction, reset_time) => ({ id, name: id, window, remaining_fraction, reset_time });
-  let groups = [{ name: 'Gemini Models', description: 'Models within this group: Gemini 3.8 Flash', buckets: [
+  let groups = [{ name: 'Gemini Models', description: 'Models within this group: Gemini 4 Hydrogen', buckets: [
     bucket('gemini-weekly', 'weekly', 0.5, '2031-01-07T00:00:00Z'), bucket('gemini-5h', '5h', 0.25, '2031-01-01T05:00:00Z')] }];
   if (process.env.FAKE_AGY_USAGE) {
     const given = JSON.parse(process.env.FAKE_AGY_USAGE);
@@ -210,6 +218,8 @@ const quotaHit = quotaEmails.length > 0 && quotaEmails.includes(tokenEmail());
 const unavailableEmails = (process.env.FAKE_AGY_UNAVAILABLE_EMAILS || '').split(',').filter(Boolean);
 const unavailableHit = !quotaHit && unavailableEmails.length > 0 && unavailableEmails.includes(tokenEmail());
 const withConversation = process.env.FAKE_AGY_QUOTA_AFTER_CONVERSATION !== '0';
+const noModelEmails = (process.env.FAKE_AGY_NO_MODEL_EMAILS || '').split(',').filter(Boolean);
+const noModelHit = noModelEmails.includes(tokenEmail());
 // Token refresh simulation: a real agy rewrites its token file while it runs.
 if (!quotaHit && !unavailableHit && fs.existsSync(tokenFile) && (process.env.FAKE_AGY_REFRESH_TOKEN || process.env.FAKE_AGY_NEW_ACCESS_TOKEN)) {
   const json = JSON.parse(fs.readFileSync(tokenFile, 'utf8'));
@@ -236,8 +246,14 @@ if (unavailableHit) {
   if (process.env.FAKE_AGY_UNAVAILABLE_WRITE) fs.writeFileSync(path.join(process.cwd(), process.env.FAKE_AGY_UNAVAILABLE_WRITE), 'partial edit\n');
   payload.status = 'ERROR';
   payload.response = '';
-  payload.error = 'Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-3.8-flash-low on the server)';
+  payload.error = 'Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-4-hydrogen-low on the server)';
   if (!withConversation) delete payload.conversation_id;
+}
+if (noModelHit) {
+  const model = argv[argv.indexOf('--model') + 1];
+  Object.assign(payload, { status: 'ERROR', response: '', conversation_id: '', finished_reason: 'error', num_turns: 0,
+    error: `invalid model selection (--model "${model}" --effort ""): model ${model} is not recognized as a known model or custom model in settings\nAvailable models:\n  Gemini 4 Hydrogen (High)\n  Gemini 4 Hydrogen (Low)` });
+  process.stderr.write(`error: ${payload.error}\n`);
 }
 if (process.env.FAKE_AGY_DENIED) payload.denied_actions = JSON.parse(process.env.FAKE_AGY_DENIED);
 if (process.env.FAKE_AGY_FINISHED_REASON !== undefined) payload.finished_reason = JSON.parse(process.env.FAKE_AGY_FINISHED_REASON);
@@ -246,4 +262,4 @@ if (process.env.FAKE_AGY_STDERR) process.stderr.write(process.env.FAKE_AGY_STDER
 await new Promise((resolve) => process.stdout.write(JSON.stringify(streaming ? { event: 'result', result: payload } : payload) + '\n', resolve));
 if (process.env.FAKE_AGY_RESULT_FILE) fs.writeFileSync(process.env.FAKE_AGY_RESULT_FILE, 'result sent');
 if (process.env.FAKE_AGY_AFTER_RESULT_MS) await new Promise(resolve => setTimeout(resolve, Number(process.env.FAKE_AGY_AFTER_RESULT_MS)));
-process.exit(Number(process.env.FAKE_AGY_EXIT || 0));
+process.exit(Number(process.env.FAKE_AGY_EXIT || (noModelHit ? 1 : 0)));

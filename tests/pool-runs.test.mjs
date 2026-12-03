@@ -28,7 +28,7 @@ test('a pooled run uses the private HOME with file-token markers and reports its
   seedPool(sb, [{ name: 'a', email: 'a@x' }]);
   const r = run(sb, ['ask', '--prompt', 'hi'], withEnvFile(sb));
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stderr, /model=gemini-3\.8-flash-low account=a /);
+  assert.match(r.stderr, /model=gemini-4-hydrogen-low account=a /);
   const [call] = envCalls(envFile(sb));
   assert.equal(call.HOME, accountHomeOf(sb, 'a'));
   if (process.platform === 'win32') assert.equal(call.USERPROFILE, accountHomeOf(sb, 'a'));
@@ -258,7 +258,7 @@ test('every account cooling is a quota_exhausted error naming the earliest retry
   assert.equal(explicit.code, 1);
   assert.ok(explicit.stderr.includes(later));
 
-  const other = run(sb, ['ask', '--model', 'claude-sonnet-4-6', '--prompt', 'hi'], withEnvFile(sb));
+  const other = run(sb, ['ask', '--model', 'claude-sonnet-5-5-medium', '--prompt', 'hi'], withEnvFile(sb));
   assert.equal(other.code, 0, 'a different family is not cooling');
 });
 
@@ -434,6 +434,35 @@ test('a dead-pid lease does not refuse a background job before it is registered'
   assert.equal(r.code, 0, r.stderr);
   assert.equal(await waitForJob(sb, jobIdOf(r.stdout)), 'done');
   assert.equal(envCalls(envFile(sb))[0].account_email, 'a@x');
+});
+
+test('auto selection moves off an account whose plan lacks the model, and skips it for that family', async () => {
+  const sb = sandbox('pool-no-model');
+  twoAccounts(sb);
+  const env = withEnvFile(sb, { FAKE_AGY_NO_MODEL_EMAILS: 'a@x' });
+  const first = run(sb, ['ask', '--model', 'neon', '--prompt', 'hi'], env);
+  assert.equal(first.code, 0, first.stderr);
+  assert.deepEqual(envCalls(envFile(sb)).map((c) => c.account_email), ['a@x', 'b@x']);
+  const pool = readPool(sb);
+  assert.ok(pool.model_misses['a|gemini-4-neon'], 'the miss is recorded for the family');
+  assert.deepEqual(pool.cooldowns, {}, 'a missing model is not a quota cooldown');
+
+  const job = jobIdOf(run(sb, ['staffer', '--model', 'neon', '--prompt', 'task'], env).stdout);
+  assert.equal(await waitForJob(sb, job), 'done');
+  assert.deepEqual(envCalls(envFile(sb)).map((c) => c.account_email), ['a@x', 'b@x', 'b@x'], 'the next run skips a');
+
+  const named = run(sb, ['ask', '--account', 'a', '--model', 'neon', '--prompt', 'hi'],
+    { ...env, FAKE_AGY_MODELS_BY_EMAIL: JSON.stringify({ 'a@x': 'gemini-4-carbon-medium\tGemini 4 Carbon (Medium)' }) });
+  assert.equal(named.code, 1);
+  assert.match(named.stderr, /Closest available model: --model gemini-4-carbon-medium/, "the account's own catalog");
+
+  const none = run(sb, ['ask', '--model', 'neon', '--prompt', 'hi'], withEnvFile(sb, { FAKE_AGY_NO_MODEL_EMAILS: 'a@x,b@x' }));
+  assert.equal(none.code, 1);
+  const calls = envCalls(envFile(sb)).length;
+  const again = run(sb, ['ask', '--model', 'neon', '--prompt', 'hi'], env);
+  assert.equal(again.code, 1);
+  assert.match(again.stderr, /no pool account offers gemini-4-neon/);
+  assert.equal(envCalls(envFile(sb)).length, calls, 'refused before agy runs');
 });
 
 test('restart selects an account again and accepts --account', async () => {

@@ -19,7 +19,7 @@ import { warmUp } from './pool/quota.mjs';
 import { readOmpCredential } from '../omp/credential.mjs';
 import { installOmpExtension, ompExtensionPath, uninstallOmpExtension } from './install.mjs';
 
-const DEFAULT_FAMILY = 'gemini-3.8-flash';
+const DEFAULT_FAMILY = 'gemini-4-hydrogen';
 const OMP_BIN = process.env.OMP_BIN || 'omp';
 
 const OMP_USAGE = `usage: ${PRODUCT} omp --use-at-my-own-risk [<name>] [--family <family>] [-- <omp args>...]`;

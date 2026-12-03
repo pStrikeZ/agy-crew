@@ -98,6 +98,13 @@ export function recordCooldown(name, family, text, jobId, kind = 'quota_exhauste
   });
 }
 
+/** agy rejected the model on this account: auto selection skips it for this family for a day. */
+export function recordModelMiss(name, family, text) {
+  updatePool((pool) => {
+    pool.model_misses[`${name}|${family}`] = { recorded_at: new Date().toISOString(), message: String(text).trim().slice(0, 300) };
+  });
+}
+
 /** An authentication failure parks the account until `accounts login`. */
 export function markAuthError(name, text) {
   updatePool((pool) => {

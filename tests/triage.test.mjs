@@ -14,17 +14,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sandbox, run, jobIdOf, jobLog, waitForJob, agyCalls } from './helpers.mjs';
 
-const CATALOG_WITHOUT_38 = [
-  'Fetching available models...',
-  'gemini-3.7-flash-high\tGemini 3.7 Flash (High)',
-  'gemini-3.7-flash-medium\tGemini 3.7 Flash (Medium)',
-  'gemini-3.7-flash-low\tGemini 3.7 Flash (Low)',
-  'gemini-3.6-flash-high\tGemini 3.6 Flash (High)',
-  'gemini-3.6-flash-medium\tGemini 3.6 Flash (Medium)',
-  'gemini-3.6-flash-low\tGemini 3.6 Flash (Low)',
-  'gemini-3.1-pro-high\tGemini 3.1 Pro (High)',
-  'gemini-3.1-pro-low\tGemini 3.1 Pro (Low)',
+// What a plan without Neon or Carbon offers (agy 1.5.21), spinner redraws included.
+const CATALOG_HYDROGEN_ONLY = [
+  '\r⠋ Fetching available models...\r\x1b[K',
+  'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)',
+  'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)',
+  'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)',
+  'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)',
 ].join('\n');
+const notInPlan = (model) => `invalid model selection (--model "${model}" --effort ""): model ${model} is not recognized as a known model or custom model in settings\nAvailable models:\n  Gemini 4 Hydrogen (High)\n  Gemini 4 Hydrogen (Low)`;
 
 describe('done_with_warnings: non-SUCCESS status with a complete response', () => {
   test('foreground (ask): exit 0, response intact on stdout, warning on stderr', () => {
@@ -73,7 +71,7 @@ describe('cause hints are conditional on the error text', () => {
     const r = run(sb, ['ask', '--prompt', 'a question'], {
       FAKE_AGY_STATUS: 'ERROR',
       FAKE_AGY_RESPONSE: '',
-      FAKE_AGY_ERROR: '--model gemini-3.8-flash requires --effort',
+      FAKE_AGY_ERROR: '--model gemini-4-hydrogen requires --effort',
     });
     assert.notEqual(r.code, 0);
     assert.match(r.stderr, /Likely cause: invalid model id/);
@@ -82,54 +80,43 @@ describe('cause hints are conditional on the error text', () => {
 });
 
 describe('unsupported model error handling without silent fallback', () => {
-  test('foreground (ask) fails clearly on catalog without 3.8 Flash, reports models, recommends same-effort 3.7-flash-low, and does not retry', () => {
+  test('foreground (ask) reports the models this account has and the closest one, and does not retry', () => {
     const sb = sandbox('unsupported-ask');
-    const r = run(sb, ['ask', '--prompt', 'hello'], {
+    const r = run(sb, ['ask', '--model', 'neon', '--effort', 'xhigh', '--prompt', 'hello'], {
       FAKE_AGY_STATUS: 'ERROR',
       FAKE_AGY_RESPONSE: '',
-      FAKE_AGY_ERROR: 'invalid model selection (--model "gemini-3.8-flash-low" --effort ""): model gemini-3.8-flash-low is not recognized as a known model or custom model in settings',
-      FAKE_AGY_MODELS_OUTPUT: CATALOG_WITHOUT_38,
+      FAKE_AGY_ERROR: notInPlan('gemini-4-neon-xhigh'),
+      FAKE_AGY_MODELS_OUTPUT: CATALOG_HYDROGEN_ONLY,
     });
     assert.notEqual(r.code, 0);
-    // Actionable failure behavior
-    assert.match(r.stderr, /requested model "gemini-3\.8-flash-low"/);
-    assert.match(r.stderr, /gemini-3\.7-flash-low/);
-    assert.match(r.stderr, /Best same-effort compatible recommendation: --model gemini-3\.7-flash-low/);
+    assert.match(r.stderr, /requested model "gemini-4-neon-xhigh"/);
+    assert.match(r.stderr, /Closest available model: --model gemini-4-hydrogen-xhigh/);
+    assert.doesNotMatch(r.stderr, /CLI compatibility error/, 'an unsupported model is not a rejected CLI option');
 
-    // No automatic retry or silent fallback
     const calls = agyCalls(sb);
-    const taskRuns = calls.filter((args) => args.includes('-p'));
-    assert.equal(taskRuns.length, 1, 'must only run agy once for the task, no retry');
-    assert.ok(!calls.some((args) => args.includes('gemini-3.7-flash-low')), 'must not silently fall back to 3.7');
+    assert.equal(calls.filter((args) => args.includes('-p')).length, 1, 'must only run agy once for the task, no retry');
+    assert.ok(!calls.some((args) => args.includes('gemini-4-hydrogen-xhigh')), 'must not silently switch models');
   });
 
-  test('background job (implement) fails clearly on catalog without 3.8 Flash, recommending same-effort 3.7-flash-high', async () => {
+  test('background job (implement) reports the closest model on this account, stepping xhigh down to high', async () => {
     const sb = sandbox('unsupported-implement');
-    const started = run(sb, ['implement', '--prompt', 'a task'], {
+    const started = run(sb, ['implement', '--model', 'gemini-4-carbon-high', '--prompt', 'a task'], {
       FAKE_AGY_STATUS: 'ERROR',
       FAKE_AGY_RESPONSE: '',
-      FAKE_AGY_ERROR: 'model gemini-3.8-flash-high is not recognized as a known model',
-      FAKE_AGY_MODELS_OUTPUT: CATALOG_WITHOUT_38,
+      FAKE_AGY_ERROR: notInPlan('gemini-4-carbon-high'),
+      FAKE_AGY_MODELS_OUTPUT: CATALOG_HYDROGEN_ONLY,
     });
     assert.equal(started.code, 0, started.stderr);
     const id = jobIdOf(started.stdout);
     assert.equal(await waitForJob(sb, id), 'error');
 
-    const res = run(sb, ['result', id]);
-    assert.match(res.stdout, /requested model "gemini-3\.8-flash-high"/);
-    assert.match(res.stdout, /gemini-3\.7-flash-high/);
-    assert.match(res.stdout, /Best same-effort compatible recommendation: --model gemini-3\.7-flash-high/);
-
-    // Verify wait exit code 3
     const w = run(sb, ['wait', id]);
     assert.equal(w.code, 3);
-    assert.match(w.stdout, /Best same-effort compatible recommendation: --model gemini-3\.7-flash-high/);
+    assert.match(w.stdout, /requested model "gemini-4-carbon-high"/);
+    assert.match(w.stdout, /Closest available model: --model gemini-4-hydrogen-high/);
 
-    // No automatic retry or silent fallback in background execution
     const calls = agyCalls(sb);
-    const taskRuns = calls.filter((args) => args.includes('-p'));
-    assert.equal(taskRuns.length, 1, 'worker must not automatically retry with another model');
-    assert.ok(!calls.some((args) => args.includes('gemini-3.7-flash-high')), 'must not silently fall back to 3.7');
+    assert.equal(calls.filter((args) => args.includes('-p')).length, 1, 'worker must not automatically retry with another model');
   });
 
   test('preserves original error and advises running agy models when model discovery fails', () => {
@@ -137,12 +124,12 @@ describe('unsupported model error handling without silent fallback', () => {
     const r = run(sb, ['ask', '--prompt', 'hello'], {
       FAKE_AGY_STATUS: 'ERROR',
       FAKE_AGY_RESPONSE: '',
-      FAKE_AGY_ERROR: 'model gemini-3.8-flash-low is not recognized as a known model',
+      FAKE_AGY_ERROR: 'model gemini-4-hydrogen-low is not recognized as a known model',
       FAKE_AGY_MODELS_ERROR: 'daemon disconnected: unable to reach model service',
     });
     assert.notEqual(r.code, 0);
     // Original error preserved
-    assert.match(r.stderr, /model gemini-3\.8-flash-low is not recognized as a known model/);
+    assert.match(r.stderr, /model gemini-4-hydrogen-low is not recognized as a known model/);
     assert.match(r.stderr, /daemon disconnected/);
     // Advise running agy models and updating agy
     assert.match(r.stderr, /run `agy models`/i);
@@ -159,7 +146,7 @@ describe('unsupported model error handling without silent fallback', () => {
     });
     assert.notEqual(rAuth.code, 0);
     assert.match(rAuth.stderr, /expired auth/);
-    assert.doesNotMatch(rAuth.stderr, /Best same-effort compatible recommendation/);
+    assert.doesNotMatch(rAuth.stderr, /Closest available model/);
     assert.doesNotMatch(rAuth.stderr, /Available models/);
 
     // Quota error
@@ -170,7 +157,7 @@ describe('unsupported model error handling without silent fallback', () => {
     });
     assert.notEqual(rQuota.code, 0);
     assert.match(rQuota.stderr, /exhausted quota/);
-    assert.doesNotMatch(rQuota.stderr, /Best same-effort compatible recommendation/);
+    assert.doesNotMatch(rQuota.stderr, /Closest available model/);
 
     // Unrelated error
     const rUnrelated = run(sb, ['ask', '--prompt', 'hello'], {
@@ -179,7 +166,7 @@ describe('unsupported model error handling without silent fallback', () => {
       FAKE_AGY_STDERR: 'fatal error: memory allocation failed in subshell',
     });
     assert.notEqual(rUnrelated.code, 0);
-    assert.doesNotMatch(rUnrelated.stderr, /Best same-effort compatible recommendation/);
+    assert.doesNotMatch(rUnrelated.stderr, /Closest available model/);
     assert.doesNotMatch(rUnrelated.stderr, /Available models/);
   });
 });
