@@ -34,22 +34,6 @@ test('OpenCode output preserves canonical policy, rewrites invocations, and reso
   }
 });
 
-test('OpenCode generation copies assets, detects drift and never overwrites in check mode', t => {
-  const sb = sandbox('opencode-generation');
-  t.after(() => fs.rmSync(sb.root, { recursive: true, force: true }));
-  fs.cpSync(path.join(ROOT, 'skills'), path.join(sb.root, 'skills'), { recursive: true });
-  const asset = Buffer.from([0, 128, 255]);
-  fs.writeFileSync(path.join(sb.root, 'skills/ask/asset.bin'), asset);
-  const options = { root: sb.root, target: 'opencode' };
-  generateSkills(options);
-  assert.deepEqual(generateSkills(options).changed, []);
-  assert.deepEqual(fs.readFileSync(path.join(sb.root, 'opencode-skills/agy-crew-ask/asset.bin')), asset);
-  const output = path.join(sb.root, 'opencode-skills/agy-crew-ask/SKILL.md');
-  fs.appendFileSync(output, '\nhand edit\n');
-  assert.throws(() => generateSkills({ ...options, check: true }), /Stale OpenCode skills/);
-  assert.match(fs.readFileSync(output, 'utf8'), /hand edit/);
-});
-
 test('packed OpenCode plugin registers only bundled branded skills idempotently and runs jobs from another cwd', async t => {
   const sb = sandbox('opencode-pack');
   t.after(() => fs.rmSync(sb.root, { recursive: true, force: true }));

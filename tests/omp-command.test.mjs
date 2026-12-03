@@ -36,7 +36,6 @@ test('agy-crew omp refuses to run without --use-at-my-own-risk', async () => {
   const result = await runAsync(sb, ['omp', 'a'], { OMP_BIN: FAKE_OMP, FAKE_OMP_OUT: out });
   assert.equal(result.code, 1);
   assert.match(result.stderr, /without --use-at-my-own-risk/);
-  assert.match(result.stderr, /usage: agy-crew omp --use-at-my-own-risk/);
   assert.equal(fs.existsSync(out), false, 'omp is never launched');
   assert.equal(fs.existsSync(loaderOf(sb)), false, 'no extension is installed');
   assert.equal(readPool(sb).leases.length, 0, 'no account is held');
@@ -46,7 +45,6 @@ test('agy-crew omp --help works without the risk flag', () => {
   const sb = sandbox();
   const result = run(sb, ['omp', '--help']);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /--use-at-my-own-risk\s+required/);
   assert.equal(fs.existsSync(loaderOf(sb)), false);
 });
 

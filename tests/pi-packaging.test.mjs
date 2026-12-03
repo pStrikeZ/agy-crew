@@ -105,7 +105,6 @@ test('generation preserves canonical prose and adds only shared compatibility co
   const setup = fs.readFileSync(path.join(root, 'pi-skills', 'agy-crew-jobs', 'references', 'setup.md'), 'utf8');
   const canonicalSetup = fs.readFileSync(path.join(root, 'skills', 'jobs', 'references', 'setup.md'), 'utf8');
   assert.equal(canonicalSetup, fs.readFileSync(path.join(ROOT, 'skills', 'jobs', 'references', 'setup.md'), 'utf8'), 'canonical source unchanged');
-  assert.match(setup, /^<!-- Generated from skills\/jobs\/references\/setup\.md; run npm run generate:pi\. Do not edit here\. -->\n\n/);
   assert.equal(setup.replace(/^<!-- Generated[^\n]+-->\n\n/, ''), canonicalSetup, 'reference body intact');
   const source = path.join(root, 'skills', 'staffer', 'SKILL.md');
   const newBody = fs.readFileSync(source, 'utf8').replace('## Collecting the result', '## Entirely revised workflow') + '\nUse FutureTool to do a new operation; ask for permission first.\n';

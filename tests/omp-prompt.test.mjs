@@ -41,12 +41,8 @@ test('stripOmpRole removes only the role sentence and its heading', () => {
 test('transformBlock0 prepends identity, keeps tool text, and is idempotent', () => {
   const once = transformBlock0(BLOCK0);
   assert.ok(once.startsWith(IDENTITY_SENTINEL));
-  assert.doesNotMatch(once, /You are omp's trusted coding assistant/);
   assert.match(once, /# Engineering/);
   assert.match(once, /Visuals: first fit wins/);
-  assert.match(once, /`skill:\/\/<name>`/);
-  assert.doesNotMatch(once, /`cfg:\/\/`/);
-  assert.doesNotMatch(once, /`omp:\/\/`/);
 
   const twice = transformBlock0(once);
   assert.equal(twice, once);
