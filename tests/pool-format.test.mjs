@@ -184,6 +184,8 @@ test('failure reasons name each kind', () => {
   const reason = (extra) => strip(renderQuotaTable([{ name: 'n', snapshot: { ...failed, ...extra } }], NOW)).at(-1);
   assert.equal(reason({ error_kind: 'no_token' }), '! n  no token · run accounts login n');
   assert.equal(reason({ error_kind: 'timeout', error: 'agy /usage did not answer within 20s' }), '! n  timeout 20s');
+  assert.equal(reason({ error_kind: 'launch' }), '! n  agy did not start');
+  assert.equal(reason({ error_kind: 'storage' }), '! n  token storage');
   assert.equal(reason({ error_kind: 'bad_report', error: 'Eligibility check failed: Your current account is not eligible' }), '! n  Eligibility check failed: Your curren...');
   assert.equal(reason({ error_kind: null, error: 'something\nodd' }), '! n  something odd');
 });

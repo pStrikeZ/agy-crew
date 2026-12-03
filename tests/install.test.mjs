@@ -52,6 +52,7 @@ test('unknown host key is rejected with the valid keys', () => {
   const sb = sandbox('inst-badhost');
   const r = install(sb, ['--hosts', 'nope']);
   assert.equal(r.code, 1);
+  assert.match(r.stderr, /unknown host nope; valid hosts:/);
 });
 
 test('claude present: links, bundle content, repeat run, json, and running the installed command', () => {
@@ -371,6 +372,7 @@ test('install manages one block in the PowerShell profile and keeps its line end
   assert.equal(profile.split(BEGIN).length, 2);
   assert.match(profile, /if \(Test-Path -LiteralPath .*agy-crew\.ps1'?\)?\) \{ \. .*agy-crew\.ps1'?\)? \}\r\n/);
   assert.doesNotMatch(profile, /[^\r]\n/, 'CRLF is kept throughout');
+  assert.match(fs.readFileSync(path.join(sb.root, 'crew-home', 'completions', 'agy-crew.ps1'), 'utf8'), /Register-ArgumentCompleter -Native/);
 
   install(sb, [], e);
   assert.equal(fs.readFileSync(pwshProfile(sb), 'utf8'), profile);

@@ -20,9 +20,11 @@ test('login enrolls an account, lists it, and the staging area is cleaned up', (
 
   const listed = list(sb);
   assert.equal(listed.accounts[0].state, 'ready');
+  assert.match(listed.live.description, /never pooled/);
   const text = run(sb, ['accounts', 'list']);
   assert.equal(text.code, 0);
   assert.match(text.stdout, /work +work@example\.com +ready/);
+  assert.match(text.stdout, /live +your own agy login, never pooled/);
   assert.equal(fs.existsSync(path.join(sb.repo, '.agy-crew')), false, 'accounts never touches the repo state dir');
 });
 
@@ -124,6 +126,7 @@ test('accounts parallel sets and shows the per-account run limit', () => {
     assert.match(refused.stderr, /parallel must be an integer from 1 to 64/);
   }
   assert.equal(run(sb, ['accounts', 'parallel', 'ghost', '2']).code, 1);
+  assert.match(run(sb, ['accounts', 'parallel']).stderr, /usage: accounts parallel <name> \[<n>\]/);
 
   seedPool(sb, [{ name: 'a', email: 'a@example.com' }], (p) => p.leases.push({ id: 'l', account: 'a', pid: process.pid, role: 'run' }));
   assert.equal(run(sb, ['accounts', 'parallel', 'a', '2']).code, 0, 'changing the limit does not require an idle account');
@@ -385,6 +388,7 @@ test('start-home real (or --real-home) runs agy in the real HOME and puts the us
   fs.writeFileSync(realToken, JSON.stringify(tokenJson('own@example.com')));
   const envFile = path.join(sb.root, 'env.jsonl');
 
+  assert.match(run(sb, ['accounts', 'start-home']).stdout, /shared home/);
   assert.match(run(sb, ['accounts', 'start-home', 'bogus']).stderr, /usage: accounts start-home/);
   assert.match(run(sb, ['start', '--real-home', '--shared-home']).stderr, /not both/);
 
@@ -439,6 +443,7 @@ test('start notes a cooldown but still launches', () => {
 
 test('start without a name on an empty pool says how to add an account', () => {
   const sb = sandbox('pool-start-empty');
+  assert.match(run(sb, ['start', '--help']).stdout, /No pool accounts yet\. Add one with `agy-crew accounts login <name>`/);
   const r = run(sb, ['start']);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /No pool accounts yet\. Add one with `agy-crew accounts login <name>`/);
@@ -524,6 +529,7 @@ test('start <name> joins a running shared session on that account and is refused
   const other = run(sb, ['start', 'b']);
   assert.equal(other.code, 1);
   assert.match(other.stderr, /running shared session \(agy-crew pid \d+\) uses account a\.\n.*exit every shared agy, then start again to use b/);
+  assert.match(run(sb, ['start', 'nobody']).stderr, /unknown account "nobody"/);
   const same = run(sb, ['start', 'a', '--model', 'gemini-3.1-pro-high']);
   assert.equal(same.code, 0, same.stderr);
   assert.match(same.stderr, new RegExp(`note: account a has no gemini-3.1-pro quota until ${later}`), 'a named account is used even when cooling');

@@ -99,6 +99,7 @@ test('completion: commands, subcommands, flags and flag values', () => {
   assert.ok(complete(sb, 'accounts', 're').includes('refresh-email'));
   assert.deepEqual(complete(sb, 'research', '--mo'), ['--model']);
   assert.deepEqual(complete(sb, 'research', '--model', 'gemini-4-c'), ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low']);
+  assert.deepEqual(complete(sb, 'ask', '--effort', ''), ['low', 'medium', 'high', 'xhigh']);
   assert.deepEqual(complete(sb, 'ask', '--account', 's'), ['spare']);
   assert.deepEqual(complete(sb, 'ask', '--account', ''), ['auto', 'work', 'spare']);
   assert.deepEqual(complete(sb, 'accounts', 'rename', 'w'), ['work']);
@@ -107,7 +108,9 @@ test('completion: commands, subcommands, flags and flag values', () => {
   assert.deepEqual(complete(sb, 'accounts', 'cooldown', ''), ['clear', 'record']);
   assert.deepEqual(complete(sb, 'accounts', 'cooldown', 'record', 'work', '--f'), ['--family']);
   assert.deepEqual(complete(sb, 'install', '--hosts', 'claude,s'), ['claude,shared']);
+  assert.deepEqual(complete(sb, 'completion', ''), ['bash', 'zsh', 'fish', 'powershell']);
   assert.deepEqual(complete(sb, 'start', 'w'), ['work']);
+  assert.deepEqual(complete(sb, 'start', '--'), ['--model', '--real-home', '--shared-home', '--help', '--']);
   assert.deepEqual(complete(sb, 'start', 'work', '--', '--m'), [], 'after -- the words are agy\'s');
   assert.deepEqual(complete(sb, 'research', '--model', 'pro', '--m'), [], 'a used flag is not offered again');
 });

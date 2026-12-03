@@ -157,6 +157,13 @@ test('maybeNotifyUpdate prints to the supplied stderr and never throws', async (
     fetchImpl: response('0.9.13'), stderr,
   });
   assert.match(output, /agy-crew 0\.9\.13 is available/);
+
+  output = '';
+  await maybeNotifyUpdate({
+    currentVersion: '0.9.12', file: cacheFile(), now: NOW,
+    fetchImpl: async () => { throw new Error('offline'); }, stderr,
+  });
+  assert.equal(output, '');
 });
 
 test('a non-interactive agent command never creates the update cache', () => {

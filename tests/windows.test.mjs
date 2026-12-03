@@ -107,6 +107,7 @@ CreationDate               ParentProcessId  ProcessId
 
 test('parseWindowsProcessTable: handles empty and malformed output gracefully', () => {
   assert.deepEqual(parseWindowsProcessTable(''), []);
+  assert.deepEqual(parseWindowsProcessTable(null), []);
   assert.deepEqual(parseWindowsProcessTable('random header\nno numbers here'), []);
 });
 
@@ -129,7 +130,9 @@ test('windowsProcessTable: queries powershell first and falls back to wmic', () 
   const rows = windowsProcessTable(fakeRunner);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].cmd, 'powershell');
+  assert.equal(calls[0].opts.windowsHide, true);
   assert.equal(calls[1].cmd, 'wmic');
+  assert.equal(calls[1].opts.windowsHide, true);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].pid, 1234);
 });
@@ -153,6 +156,7 @@ test('terminateProcessGroup: on win32 invokes taskkill /PID <pid> /F (never /T) 
   // /T would let taskkill walk stale ParentProcessId links into unrelated
   // orphans (a reused PID); descendants are killed individually instead.
   assert.deepEqual(calls[0].args, ['/PID', '4321', '/F']);
+  assert.equal(calls[0].opts.windowsHide, true);
   assert.equal(calls[0].opts.stdio, 'ignore');
 });
 

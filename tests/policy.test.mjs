@@ -50,9 +50,11 @@ describe('setup --restrict writes the project policy', () => {
     const sb = sandbox('policy-invalid');
     const bogus = run(sb, ['setup', '--restrict', 'reviewz']);
     assert.notEqual(bogus.code, 0);
+    assert.match(bogus.stderr, /unknown mode "reviewz"/);
 
     const ask = run(sb, ['setup', '--restrict', 'ask']);
     assert.notEqual(ask.code, 0);
+    assert.match(ask.stderr, /ask is tool-free and always restricted/);
   });
 
   test('plain setup reports the current policy', () => {

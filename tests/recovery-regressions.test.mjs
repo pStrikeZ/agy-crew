@@ -54,7 +54,7 @@ test('cancel rejects a mismatched worker identity without signaling that PID', a
     worker_identity: { pid: unrelated.pid, born: 'an earlier process' }, spec_file: path.join(dir, 'spec'), result_file: path.join(dir, 'result') };
   fs.writeFileSync(stateFile(sb), JSON.stringify({ jobs: [record] }));
   const r = run(sb, ['cancel', record.id]);
-  assert.equal(r.code, 1);
+  assert.equal(r.code, 1); assert.match(r.stderr, /identity no longer matches/);
   assert.ok(alive(unrelated.pid)); assert.deepEqual(state(sb).jobs, [record]);
   await stopExecution({ pid: unrelated.pid, born: 'an earlier process' });
   assert.ok(alive(unrelated.pid), 'cleanup also verifies the group leader identity');

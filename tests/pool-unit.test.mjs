@@ -53,6 +53,7 @@ test('quota and auth classifiers require both halves of their signature', () => 
 test('upstream 503 is its own failure kind and never shadows quota or auth', () => {
   const real = 'Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-3.8-flash-high on the server)';
   assert.equal(isUpstreamUnavailable(real), true);
+  assert.equal(isUpstreamUnavailable('UNAVAILABLE (code 503)'), true);
   assert.equal(isUpstreamUnavailable('No capacity available for model x'), true);
   assert.equal(isUpstreamUnavailable('UNAVAILABLE: try later'), false);
   assert.equal(isUpstreamUnavailable('HTTP 503 from proxy'), false);

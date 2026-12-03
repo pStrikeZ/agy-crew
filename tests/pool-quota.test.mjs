@@ -99,7 +99,6 @@ test('a signed-out agy marks the account as needing login', async () => {
   assert.match(pool.quota.a.error, /authentication failed/);
   assert.equal(pool.quota.a.error_kind, 'auth');
   assert.ok(pool.accounts[0].auth_error_at);
-  const table = run(sb, ['accounts', 'quota']);
   const list = JSON.parse(run(sb, ['accounts', 'list', '--json']).stdout);
   assert.equal(list.accounts[0].state, 'needs login');
 });
@@ -351,7 +350,7 @@ test('quota marks the account a start window holds with *', () => {
   assert.match(r.stdout, /^ {2}- +a +/m);
 });
 
-test('planRefresh and isAccountError are pure rules', () => {
+test('planRefresh is a pure rule', () => {
   const now = Date.now();
   const pool = (pending, ago) => ({ quota_run: { finished_at: new Date(now - ago).toISOString(), pending } });
   const names = ['a', 'b', 'c'];

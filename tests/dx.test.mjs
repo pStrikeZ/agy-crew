@@ -202,6 +202,13 @@ describe('value flags need a real value', () => {
     assert.equal(agyCalls(sb).length, 0, 'agy must not be invoked');
   });
 
+  test('a value flag at the end of argv is an error', () => {
+    const sb = sandbox('missing-value');
+    const r = run(sb, ['ask', '--prompt', 'a question', '--timeout']);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /flag --timeout needs a value/);
+  });
+
   test('a flag-shaped value for a non-prompt flag is an error', () => {
     const sb = sandbox('flag-shaped-value');
     const r = run(sb, ['ask', '--model', '--effort', 'low', '--prompt', 'a question']);
