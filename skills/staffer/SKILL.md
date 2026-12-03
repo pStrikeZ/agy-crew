@@ -13,6 +13,16 @@ Prefer a specialist when one fits: `researcher` for surveys and deep dives, `rev
 
 staffer is also the route to agy-native tools no specialist covers — notably **image generation**: agy ships a `generate_image` tool (verified on v1.1.15; a 1024×1024 PNG in ~30s). Name the output path in the task, e.g. `staffer --prompt "generate a pixel-art robot mascot, save it as assets/mascot.png"`.
 
+<!-- BEGIN SHARED PERSONA RULES -->
+<!-- Generated from templates/persona-skill-rules.md; run npm run generate:skills. Do not edit this block. -->
+## Dispatch
+
+- Continue a completed job with `continue --job <id> --prompt "..."` when the task and persona are the same and prior context helps, even if the user does not say "continue". Keep each job ID with its assignment; if the target is unclear, check known jobs before asking the user.
+- Start fresh for a different task or persona, an independent opinion, or an explicit fresh start. Carry relevant findings and artifact paths into the new brief.
+- Pass the user's task and explicit authorizations verbatim. On follow-up, add decisions and constraints from the host chat that the worker has not seen. Continuation does not expand authorization.
+- Run the companion unsandboxed; in Codex, request escalated execution. Follow `../jobs/SKILL.md` for collection and recovery. After an execution timeout, obtain explicit user confirmation before continuing or restarting.
+<!-- END SHARED PERSONA RULES -->
+
 ## Locating the companion
 
 This skill file lives at `<plugin-root>/skills/staffer/SKILL.md`; resolve the companion path relative to this skill directory:
@@ -20,11 +30,6 @@ This skill file lives at `<plugin-root>/skills/staffer/SKILL.md`; resolve the co
 ```bash
 node "<skill-dir>/../../companion/agy-companion.mjs" staffer [flags] --prompt "task"
 ```
-
-Pass the user's task text verbatim via `--prompt`; use `--prompt-file <path>` or `--stdin` for long text.
-
-> [!IMPORTANT]
-> Run this command **unsandboxed** — agy needs a localhost port and its OAuth token file, which harness sandboxes hide. In Codex, request escalated permissions for the command. Details: `../jobs/references/troubleshooting.md`.
 
 ## Collecting the result
 

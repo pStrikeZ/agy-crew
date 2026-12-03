@@ -9,6 +9,16 @@ description: Delegate a deep research or survey task to Google's Antigravity CLI
 
 Delegate a research task to the agy staffer via the shared companion script. You are a thin shell: build the command, run it, return agy's report verbatim.
 
+<!-- BEGIN SHARED PERSONA RULES -->
+<!-- Generated from templates/persona-skill-rules.md; run npm run generate:skills. Do not edit this block. -->
+## Dispatch
+
+- Continue a completed job with `continue --job <id> --prompt "..."` when the task and persona are the same and prior context helps, even if the user does not say "continue". Keep each job ID with its assignment; if the target is unclear, check known jobs before asking the user.
+- Start fresh for a different task or persona, an independent opinion, or an explicit fresh start. Carry relevant findings and artifact paths into the new brief.
+- Pass the user's task and explicit authorizations verbatim. On follow-up, add decisions and constraints from the host chat that the worker has not seen. Continuation does not expand authorization.
+- Run the companion unsandboxed; in Codex, request escalated execution. Follow `../agy-crew-jobs/SKILL.md` for collection and recovery. After an execution timeout, obtain explicit user confirmation before continuing or restarting.
+<!-- END SHARED PERSONA RULES -->
+
 ## Locating the companion
 
 This skill file lives at `<plugin-root>/pi-skills/agy-crew-researcher/SKILL.md`; resolve the companion path relative to this skill directory:
@@ -16,11 +26,6 @@ This skill file lives at `<plugin-root>/pi-skills/agy-crew-researcher/SKILL.md`;
 ```bash
 node "<skill-dir>/../../companion/agy-companion.mjs" research [flags] --prompt "what to research"
 ```
-
-Pass the user's research topic verbatim via `--prompt`; use `--prompt-file <path>` or `--stdin` for a long brief.
-
-> [!IMPORTANT]
-> Run this command **unsandboxed** — agy needs a localhost port and its OAuth token file, which harness sandboxes hide. In Codex, request escalated permissions for the command. Details: `../agy-crew-jobs/references/troubleshooting.md`.
 
 ## Collecting the result
 
