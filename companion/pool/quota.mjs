@@ -87,22 +87,40 @@ export function parseQuotaSummary(data) {
   return pools;
 }
 
-const USAGE_TIMEOUT_MS = 20_000; // a signed-out agy would wait a minute for a browser login
+const DEFAULT_USAGE_TIMEOUT_MS = 20_000; // a signed-out agy would wait a minute for a browser login
+/** How long `agy /usage` may take. Overridable so tests need not wait twenty seconds. */
+export const usageTimeoutMs = () => {
+  const given = Number(process.env.AGY_CREW_USAGE_TIMEOUT_MS);
+  return Number.isFinite(given) && given > 0 ? given : DEFAULT_USAGE_TIMEOUT_MS;
+};
+/** A second refresh within this long of one that left accounts unfinished only
+ *  asks for those accounts. */
+export const RETRY_WINDOW_MS = 3 * 60_000;
+/** This many failures in a row that are not the account's own end the run. */
+export const TRIP_AFTER = 2;
 const USAGE_OUTPUT_LIMIT = 64 * 1024;
+const KILL_AFTER_MS = 1500; // SIGKILL for an agy that ignores SIGTERM
 
+/** kind: auth | no_token | timeout | launch | storage | bad_report | aborted */
 class UsageError extends Error {
-  constructor(message, { authFailed = false } = {}) {
+  constructor(message, { authFailed = false, kind = 'bad_report' } = {}) {
     super(message);
     this.authFailed = authFailed;
+    this.kind = authFailed ? 'auth' : kind;
   }
 }
+
+/** A failure of the account itself (signed out, no token). Anything else (no
+ *  answer, agy cannot start, an unreadable report) may be the machine or the
+ *  network, so several in a row end the run instead of waiting out every account. */
+export const isAccountError = (kind) => kind === 'auth' || kind === 'no_token';
 
 const AUTH_REQUIRED = /Authentication required|authentication (?:failed|interrupted)/i;
 
 /** Run `agy -p /usage --output-format json` with the account's HOME. agy reads
  *  the quota itself (renewing the token if it must), so the pool never talks to
  *  the provider directly. Resolves to the parsed print-mode payload. */
-function runUsage(name, agyCommand) {
+function runUsage(name, agyCommand, signal) {
   const home = accountHome(name);
   const logFile = path.join(accountDir(name), 'usage.log');
   try { fs.rmSync(logFile, { force: true }); } catch { /* best effort */ }
@@ -112,25 +130,37 @@ function runUsage(name, agyCommand) {
     let stderr = '';
     let settled = false;
     let child = null;
+    let exited = false;
+    // Settle once agy is really gone, so the next account never starts while this one still runs.
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
-      try { child?.kill(); } catch { /* already gone */ }
-      fn(value);
+      signal?.removeEventListener('abort', onAbort);
+      if (!child || exited) { fn(value); return; }
+      const escalate = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } }, KILL_AFTER_MS);
+      child.once('close', () => { clearTimeout(escalate); fn(value); });
+      try { child.kill(); } catch { fn(value); }
     };
-    const failure = (message) => new UsageError(message, { authFailed: AUTH_REQUIRED.test(`${stdout}\n${stderr}`) });
-    const deadline = setTimeout(() => finish(reject, failure(`agy /usage did not answer within ${USAGE_TIMEOUT_MS / 1000}s`)), USAGE_TIMEOUT_MS);
+    const failure = (message, kind) => new UsageError(message, { authFailed: AUTH_REQUIRED.test(`${stdout}\n${stderr}`), kind });
+    const timeout = usageTimeoutMs();
+    const deadline = setTimeout(() => finish(reject, failure(`agy /usage did not answer within ${timeout / 1000}s`, 'timeout')), timeout);
+    const onAbort = () => finish(reject, new UsageError('interrupted', { kind: 'aborted' }));
+    if (signal?.aborted) { clearTimeout(deadline); reject(new UsageError('interrupted', { kind: 'aborted' })); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
       child = spawn(agy.cmd, agy.args, { cwd: home, env: accountEnv(home), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (error) {
-      finish(reject, new UsageError(`failed to launch agy: ${error.message}`));
+      finish(reject, new UsageError(`failed to launch agy: ${error.message}`, { kind: 'launch' }));
       return;
     }
     child.stdout.on('data', (c) => { if (stdout.length < USAGE_OUTPUT_LIMIT) stdout += c; });
     child.stderr.on('data', (c) => { if (stderr.length < USAGE_OUTPUT_LIMIT) stderr += c; });
-    child.on('error', (error) => finish(reject, new UsageError(`failed to launch agy: ${error.message}`)));
-    child.on('close', (code) => {
+    child.on('error', (error) => { exited = true; finish(reject, new UsageError(`failed to launch agy: ${error.message}`, { kind: 'launch' })); });
+    child.on('close', (code, exitSignal) => {
+      exited = true;
+      // Ctrl+C reaches agy as well as agy-crew: a dying agy is an interruption, not a failure.
+      if (exitSignal === 'SIGINT') { finish(reject, new UsageError('interrupted', { kind: 'aborted' })); return; }
       let print = null;
       try { print = JSON.parse(stdout.trim()); } catch { /* not JSON */ }
       const groups = print?.command?.data?.groups;
@@ -140,30 +170,53 @@ function runUsage(name, agyCommand) {
         let log = '';
         try { log = fs.readFileSync(logFile, 'utf8'); } catch { /* checked below */ }
         if (!log.includes('Using file-based token storage')) {
-          finish(reject, new UsageError('agy did not use file-based token storage'));
+          finish(reject, new UsageError('agy did not use file-based token storage', { kind: 'storage' }));
         } else finish(resolve, { groups });
         return;
       }
       const reason = print?.error || (print ? `agy /usage reported ${print.status}` : `agy /usage exited with ${code} without a readable report`);
-      finish(reject, failure(String(reason)));
+      finish(reject, failure(String(reason), 'bad_report'));
     });
   });
 }
 
 /** Ask agy for one account's quota. Never throws, never prints tokens.
  *  onStage('query') reports what it is waiting on. */
-export async function fetchSnapshot(name, { agyCommand }, onStage = () => {}) {
-  const snapshot = { refreshed_at: new Date().toISOString(), pools: {}, error: null };
+export async function fetchSnapshot(name, { agyCommand }, onStage = () => {}, signal = undefined) {
+  const snapshot = { refreshed_at: new Date().toISOString(), pools: {}, error: null, error_kind: null };
   let authFailed = false;
+  let kind = null;
   try {
-    if (!readToken(accountHome(name))?.access_token) throw new UsageError('no access token (run `accounts login`)');
+    if (!readToken(accountHome(name))?.access_token) throw new UsageError('no access token (run `accounts login`)', { kind: 'no_token' });
     onStage('query');
-    snapshot.pools = parseQuotaSummary(await runUsage(name, agyCommand));
+    snapshot.pools = parseQuotaSummary(await runUsage(name, agyCommand, signal));
   } catch (error) {
     authFailed = Boolean(error.authFailed);
+    kind = error.kind || 'bad_report';
     snapshot.error = String(error.message || error).slice(0, 300);
+    snapshot.error_kind = kind;
   }
-  return { snapshot, authFailed };
+  return { snapshot, authFailed, kind };
+}
+
+/** What a failed refresh keeps showing: the last snapshot that had data. The
+ *  failed snapshot itself carries no pools, so dispatch never trusts old numbers. */
+function lastGood(previous) {
+  if (!previous) return null;
+  if (previous.error) return previous.last_good || null;
+  return Object.keys(previous.pools || {}).length ? { refreshed_at: previous.refreshed_at, pools: previous.pools } : null;
+}
+
+/** Which accounts a `quota --refresh` should ask. Naming accounts always asks
+ *  exactly those. Otherwise, when the previous refresh left accounts failed or
+ *  unreached and ended less than RETRY_WINDOW_MS ago, only those are asked;
+ *  after a complete refresh, or a long gap, everyone is. */
+export function planRefresh(pool, names, { explicit = false, now = Date.now() } = {}) {
+  const run = pool.quota_run;
+  const age = run ? now - Date.parse(run.finished_at) : NaN;
+  if (explicit || !run?.pending?.length || !(age >= 0 && age < RETRY_WINDOW_MS)) return { targets: names, retry: false };
+  const pending = names.filter((n) => run.pending.includes(n));
+  return pending.length ? { targets: pending, retry: true } : { targets: names, retry: false };
 }
 
 /** Borrowers of a live credential loan. Reaps dead loans first, which puts
@@ -176,22 +229,54 @@ const loanBorrowers = () => updatePool((pool) => new Set(pool.loans.map((l) => l
  *  families. An account whose credential is on loan is skipped and keeps its
  *  last snapshot: its token file holds the lender's credential, so asking
  *  agy would store the lender's quota under the borrower's name.
- *  progress: { stage(name, stage), done(name, snapshot), skip(name, reason) }. */
-export async function refreshQuotas(names, deps, progress = {}) {
+ *
+ *  A failure that is the account's own (signed out) does not stop the run.
+ *  TRIP_AFTER failures in a row that are not (timeouts, agy missing, unreadable
+ *  reports) end it, since the rest would only wait out the same fault; the
+ *  accounts not reached keep their snapshots. An abort through `signal` ends it
+ *  the same way.
+ *  progress: { stage(name, stage), done(name, snapshot), skip(name, reason), trip(info) }.
+ *  Returns { snapshots, tripped, aborted, pending } where pending lists the
+ *  accounts that failed or were not reached; the next refresh can ask just them. */
+export async function refreshQuotas(names, deps, progress = {}, { signal, explicit = false } = {}) {
   const fetched = [];
+  const notReached = [];
   const onLoan = loanBorrowers();
-  for (const name of names) {
+  const askable = (list) => list.filter((n) => !onLoan.has(n));
+  const kinds = []; // kinds of the current streak of failures that are not the account's own
+  let tripped = null;
+  let aborted = false;
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (signal?.aborted) { aborted = true; notReached.push(...askable(names.slice(i))); break; }
     if (onLoan.has(name)) { progress.skip?.(name, 'credential on loan to a running job'); continue; }
     progress.stage?.(name, 'start');
-    const result = await fetchSnapshot(name, deps, (stage) => progress.stage?.(name, stage));
+    const result = await fetchSnapshot(name, deps, (stage) => progress.stage?.(name, stage), signal);
+    // Ctrl+C reaches agy too: let our own SIGINT handler run before a dying agy is counted as a failure.
+    if (result.snapshot.error && signal) await new Promise((resolve) => setTimeout(resolve, 30));
+    if (result.kind === 'aborted' || signal?.aborted) { aborted = true; notReached.push(...askable(names.slice(i))); break; }
     fetched.push([name, result]);
     progress.done?.(name, result.snapshot);
+    // Only agy answering (a success or `auth`) proves the machine works; a missing token never ran agy.
+    if (!result.snapshot.error || result.kind === 'auth') kinds.length = 0;
+    else if (!isAccountError(result.kind)) kinds.push(result.kind);
+    const rest = askable(names.slice(i + 1));
+    if (kinds.length >= TRIP_AFTER && rest.length) {
+      tripped = { at: i + 1, total: names.length, left: rest.length, kind: kinds.every((k) => k === kinds[0]) ? kinds[0] : 'mixed', streak: kinds.length };
+      notReached.push(...rest);
+      progress.trip?.(tripped);
+      break;
+    }
   }
+  const saved = new Set();
+  let pending = [];
   updatePool((pool) => {
     for (const [name, { snapshot, authFailed }] of fetched) {
       const account = pool.accounts.find((a) => a.name === name);
       // A loan that began while this account was being asked may have swapped its token in.
       if (!account || pool.loans.some((l) => l.borrower === name)) continue;
+      saved.add(name);
+      if (snapshot.error) snapshot.last_good = lastGood(pool.quota[name]);
       pool.quota[name] = snapshot;
       if (authFailed) { account.auth_error_at = snapshot.refreshed_at; account.auth_error = snapshot.error; }
       for (const [group, windows] of Object.entries(snapshot.pools)) {
@@ -203,6 +288,19 @@ export async function refreshQuotas(names, deps, progress = {}) {
         }
       }
     }
+    const known = new Set(pool.accounts.map((a) => a.name));
+    const owed = (pool.quota_run?.pending || []).filter((n) => known.has(n));
+    if (explicit) {
+      // Naming accounts neither starts nor extends the retry window: it only settles what it fixed.
+      if (pool.quota_run) pool.quota_run.pending = owed.filter((n) => !(saved.has(n) && !pool.quota[n]?.error));
+      pending = pool.quota_run?.pending || [];
+      return;
+    }
+    // An account stays pending until a refresh succeeds for it, however many runs that takes.
+    const carried = owed.filter((n) => !saved.has(n) && !notReached.includes(n));
+    const failed = [...saved].filter((n) => pool.quota[n]?.error);
+    pending = [...new Set([...carried, ...failed, ...notReached])].filter((n) => known.has(n));
+    pool.quota_run = { finished_at: new Date().toISOString(), pending };
   });
-  return Object.fromEntries(fetched.map(([name, f]) => [name, f.snapshot]));
+  return { snapshots: Object.fromEntries(fetched.filter(([n]) => saved.has(n)).map(([name, f]) => [name, f.snapshot])), tripped, aborted, pending };
 }

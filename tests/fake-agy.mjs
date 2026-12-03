@@ -45,8 +45,11 @@
  *                            {"by_email": {"<email>": [...groups]}} to answer per
  *                            account (default: one gemini group at 75%/50%);
  *                            FAKE_AGY_USAGE_AUTH_FAIL=1 answers like a signed-out
- *                            agy, FAKE_AGY_USAGE_KEYRING=1 skips the file-token
- *                            marker in the --log-file
+ *                            agy (or a comma list of token emails that do),
+ *                            FAKE_AGY_USAGE_HANG=1 never answers (or a comma list
+ *                            of token emails that never do),
+ *                            FAKE_AGY_USAGE_KEYRING=1 skips the file-token
+ *                            marker in the --log-file (also a comma list of emails)
  *   FAKE_AGY_REFRESH_TOKEN   mark the $HOME token as rewritten by this run
  *   FAKE_AGY_NEW_ACCESS_TOKEN  store this access_token in the $HOME token
  */
@@ -149,11 +152,17 @@ if (streaming && !process.env.FAKE_AGY_NO_JSON) {
 const pIndex = argv.indexOf('-p');
 if (pIndex >= 0 && argv[pIndex + 1] === '/usage') {
   const reply = (payload, code = 0) => { process.stdout.write(JSON.stringify(payload) + '\n'); process.exit(code); };
-  if (process.env.FAKE_AGY_USAGE_AUTH_FAIL === '1') {
+  const listed = (name) => { const v = process.env[name]; return v === '1' || (v ? v.split(',').includes(tokenEmail()) : false); };
+  if (listed('FAKE_AGY_USAGE_HANG')) {
+    if (process.env.FAKE_AGY_IGNORE_TERM) process.on('SIGTERM', () => {});
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+  if (listed('FAKE_AGY_USAGE_AUTH_FAIL')) {
     process.stderr.write('Authentication required. Please visit the URL to log in:\n');
     reply({ conversation_id: '', status: 'ERROR', response: '', error: 'authentication failed or timed out', duration_seconds: 0, num_turns: 0 }, 1);
   }
-  if (logIndex >= 0 && process.env.FAKE_AGY_USAGE_KEYRING !== '1') fs.writeFileSync(argv[logIndex + 1], 'Using file-based token storage\n');
+  if (logIndex >= 0 && !listed('FAKE_AGY_USAGE_KEYRING')) fs.writeFileSync(argv[logIndex + 1], 'Using file-based token storage\n');
   const bucket = (id, window, remaining_fraction, reset_time) => ({ id, name: id, window, remaining_fraction, reset_time });
   let groups = [{ name: 'Gemini Models', description: 'Models within this group: Gemini 3.8 Flash', buckets: [
     bucket('gemini-weekly', 'weekly', 0.5, '2031-01-07T00:00:00Z'), bucket('gemini-5h', '5h', 0.25, '2031-01-01T05:00:00Z')] }];
