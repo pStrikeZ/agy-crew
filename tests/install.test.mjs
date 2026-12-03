@@ -425,7 +425,7 @@ test('the PowerShell completer answers', { skip: spawnSync('pwsh', ['-NoProfile'
   };
   assert.deepEqual(ask('agy-crew inspe'), ['inspect']);
   assert.deepEqual(ask('agy-crew accounts cooldown '), ['clear', 'record'], 'an empty last word completes the next position');
-  assert.deepEqual(ask('agy-crew ask --effort '), ['low', 'medium', 'high']);
+  assert.deepEqual(ask('agy-crew ask --effort '), ['low', 'medium', 'high', 'xhigh']);
   assert.deepEqual(ask('agy-crew ask --mo'), ['--model']);
 });
 
