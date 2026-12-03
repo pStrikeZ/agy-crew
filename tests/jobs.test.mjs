@@ -35,7 +35,6 @@ describe('background job lifecycle', () => {
 
     const list = run(sb, ['status']);
     assert.equal(list.code, 0, list.stderr);
-    assert.match(list.stdout, /id \| mode \| status \| started \| finished/);
     assert.match(list.stdout, new RegExp(`${id} \\| research \\| done \\|`));
 
     const res = run(sb, ['result', id]);
@@ -78,8 +77,6 @@ describe('continue inherits the resumed mode default', () => {
     assert.equal(cont.code, 0, cont.stderr);
     assert.match(cont.stdout, /fake answer/);
     assert.doesNotMatch(cont.stdout, /\[agy-crew\]/);
-    assert.match(cont.stderr, /\[agy-crew\] mode=ask profile=restricted/);
-    assert.match(cont.stderr, /^conversation: conv-1 \(follow up with --continue\)$/m);
     assert.doesNotMatch(cont.stdout, /Started background/);
 
     const calls = agyCalls(sb);

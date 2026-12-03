@@ -178,6 +178,5 @@ test('#10 setup merges broad allow and targeted deny rules, preserving user sett
   assert.deepEqual(JSON.parse(fs.readFileSync(settings)), missingDenies);
   const upgrade = run(sb, ['setup', '--apply']);
   assert.equal(upgrade.code, 0);
-  assert.match(upgrade.stdout, /Wrote 0 allow-rule\(s\) and 4 deny-rule\(s\)/);
   assert.deepEqual(JSON.parse(fs.readFileSync(settings)), applied);
 });

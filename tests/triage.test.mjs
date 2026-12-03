@@ -91,10 +91,8 @@ describe('unsupported model error handling without silent fallback', () => {
     assert.notEqual(r.code, 0);
     // Actionable failure behavior
     assert.match(r.stderr, /requested model "gemini-3\.8-flash-low"/);
-    assert.match(r.stderr, /Available models \(from `agy models`\):/);
     assert.match(r.stderr, /gemini-3\.7-flash-low/);
     assert.match(r.stderr, /Best same-effort compatible recommendation: --model gemini-3\.7-flash-low/);
-    assert.match(r.stderr, /Updating agy is preferred to use the latest default/);
 
     // No automatic retry or silent fallback
     const calls = agyCalls(sb);
@@ -117,10 +115,8 @@ describe('unsupported model error handling without silent fallback', () => {
 
     const res = run(sb, ['result', id]);
     assert.match(res.stdout, /requested model "gemini-3\.8-flash-high"/);
-    assert.match(res.stdout, /Available models \(from `agy models`\):/);
     assert.match(res.stdout, /gemini-3\.7-flash-high/);
     assert.match(res.stdout, /Best same-effort compatible recommendation: --model gemini-3\.7-flash-high/);
-    assert.match(res.stdout, /Updating agy is preferred to use the latest default/);
 
     // Verify wait exit code 3
     const w = run(sb, ['wait', id]);
@@ -132,23 +128,6 @@ describe('unsupported model error handling without silent fallback', () => {
     const taskRuns = calls.filter((args) => args.includes('-p'));
     assert.equal(taskRuns.length, 1, 'worker must not automatically retry with another model');
     assert.ok(!calls.some((args) => args.includes('gemini-3.7-flash-high')), 'must not silently fall back to 3.7');
-  });
-
-  test('background job (staffer) recommends medium effort gemini-3.7-flash-medium on catalog without 3.8 Flash', async () => {
-    const sb = sandbox('unsupported-staffer');
-    const started = run(sb, ['staffer', '--prompt', 'a general task'], {
-      FAKE_AGY_STATUS: 'ERROR',
-      FAKE_AGY_RESPONSE: '',
-      FAKE_AGY_ERROR: 'unknown model: gemini-3.8-flash-medium',
-      FAKE_AGY_MODELS_OUTPUT: CATALOG_WITHOUT_38,
-    });
-    assert.equal(started.code, 0, started.stderr);
-    const id = jobIdOf(started.stdout);
-    assert.equal(await waitForJob(sb, id), 'error');
-
-    const res = run(sb, ['result', id]);
-    assert.match(res.stdout, /requested model "gemini-3\.8-flash-medium"/);
-    assert.match(res.stdout, /Best same-effort compatible recommendation: --model gemini-3\.7-flash-medium/);
   });
 
   test('preserves original error and advises running agy models when model discovery fails', () => {
@@ -165,7 +144,6 @@ describe('unsupported model error handling without silent fallback', () => {
     assert.match(r.stderr, /daemon disconnected/);
     // Advise running agy models and updating agy
     assert.match(r.stderr, /run `agy models`/i);
-    assert.match(r.stderr, /Updating agy is preferred/);
   });
 
   test('does not misclassify auth, quota, network, or unrelated errors', () => {

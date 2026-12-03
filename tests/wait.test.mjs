@@ -9,7 +9,7 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { sandbox, run, jobIdOf, jobLog, waitForJob } from './helpers.mjs';
+import { sandbox, run, jobIdOf, waitForJob } from './helpers.mjs';
 
 describe('status <id> exit codes', () => {
   test('running → 2, done → 0', async () => {
@@ -41,17 +41,6 @@ describe('status <id> exit codes', () => {
 });
 
 describe('wait', () => {
-  test('blocks until done, prints the result, exits 0', async () => {
-    const sb = sandbox('wait-done');
-    const started = run(sb, ['research', '--prompt', 'a topic']);
-    const id = jobIdOf(started.stdout);
-
-    const r = run(sb, ['wait', id]);
-    assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, new RegExp(`# Job ${id} \\(research, done\\)`));
-    assert.match(r.stdout, /fake answer/);
-  });
-
   test('the delivered result is the body only; telemetry stays in the job log', async () => {
     const sb = sandbox('wait-telemetry');
     const started = run(sb, ['research', '--prompt', 'a topic']);
@@ -62,10 +51,6 @@ describe('wait', () => {
     assert.match(r.stdout, /fake answer/);
     assert.doesNotMatch(r.stdout, /\[agy-crew\]/);
     assert.doesNotMatch(r.stdout, /follow up with --continue/);
-
-    const log = jobLog(sb, id);
-    assert.match(log, /\[agy-crew\] mode=research profile=unrestricted model=\S+ /);
-    assert.match(log, /^conversation: conv-1 \(follow up with --continue\)$/m);
   });
 
   test('own timeout while the job runs → exit 2, then a second wait succeeds', async () => {

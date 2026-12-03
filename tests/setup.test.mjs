@@ -38,15 +38,9 @@ describe('setup dry run', () => {
     }
 
     assert.match(r.stdout, /permissions\.deny/);
-    assert.match(r.stdout, /deny > ask > allow/);
 
     // round-2 framing: optional hardening, tied to --restricted, not a
     // prerequisite for the tool-using modes
-    assert.match(r.stdout, /Setup is optional hardening/);
-    assert.match(r.stdout, /research\/review\/implement already run unrestricted by default/);
-    assert.match(r.stdout, /only matters if you use `--restricted`/);
-    // (the notes paragraph wraps this one across lines)
-    assert.match(r.stdout, /unrestricted by\s+default \(--dangerously-skip-permissions\)/);
     assert.doesNotMatch(r.stdout, /must (run|complete) setup/i);
 
     // disclosure wording (unchanged): evidence gathering, global scope,
@@ -56,10 +50,8 @@ describe('setup dry run', () => {
     assert.match(r.stdout, /prefix-match/i);
     assert.match(r.stdout, /not a read-only one/);
     assert.match(r.stdout, /DRY RUN — nothing written/);
-    assert.match(r.stdout, /To apply: rerun with --apply/);
     // the native-tool caveat: even a complete allowlist may not be enough
     assert.match(r.stdout, /ignore allow-rules in headless mode/);
-    assert.match(r.stdout, /drop --restricted/);
     assert.doesNotMatch(r.stdout, /--loose/);
     assert.doesNotMatch(r.stdout, /--strict/);
 

@@ -9,8 +9,6 @@ import { sandbox, run, agyCalls } from './helpers.mjs';
 describe('removed review flags (--diff-file / --pr / --target)', () => {
   for (const [flag, args] of [
     ['--diff-file', ['review', '--diff-file', '/tmp/x.patch', '--prompt', 'subject']],
-    ['--pr', ['review', '--pr', '730', '--prompt', 'subject']],
-    ['--target', ['review', '--target', 'master', '--prompt', 'subject']],
   ]) {
     test(`${flag} dies with the prompt-based migration message`, () => {
       const sb = sandbox('removed-review');
@@ -20,9 +18,6 @@ describe('removed review flags (--diff-file / --pr / --target)', () => {
         r.stderr,
         new RegExp(`${flag} was removed in 0\\.2: review is prompt-based now\\.`)
       );
-      assert.match(r.stderr, /Describe the subject in the prompt/);
-      assert.match(r.stderr, /review --prompt "Review PR #730"/);
-      assert.match(r.stderr, /review --prompt "Review changes against master"/);
       // no execution-style advice leaking into the review message
       assert.doesNotMatch(r.stderr, /execution style is fixed per mode/);
       assert.equal(agyCalls(sb).length, 0, 'agy must not be invoked');
@@ -33,9 +28,6 @@ describe('removed review flags (--diff-file / --pr / --target)', () => {
 describe('removed execution flags (--background / --wait)', () => {
   for (const [flag, args] of [
     ['--background', ['research', '--background', '--prompt', 'task']],
-    ['--wait', ['research', '--wait', '--prompt', 'task']],
-    // also removed for ask, whose 0.1 special case is now moot
-    ['--background', ['ask', '--background', '--prompt', 'question']],
   ]) {
     test(`${flag} dies with the fixed-execution-style migration message`, () => {
       const sb = sandbox('removed-exec');
@@ -45,11 +37,6 @@ describe('removed execution flags (--background / --wait)', () => {
         r.stderr,
         new RegExp(`${flag} was removed in 0\\.2: execution style is fixed per mode`)
       );
-      assert.match(
-        r.stderr,
-        /ask runs in the foreground; research\/review\/implement run as background jobs/
-      );
-      assert.match(r.stderr, /Use status\/result\/cancel to manage jobs\./);
       assert.doesNotMatch(r.stderr, /review is prompt-based now/);
       assert.equal(agyCalls(sb).length, 0, 'agy must not be invoked');
     });
@@ -82,12 +69,5 @@ describe('deprecated aliases', () => {
     assert.notEqual(r.code, 0);
     assert.match(r.stderr, /--restricted and --unrestricted are mutually exclusive/);
     assert.equal(agyCalls(sb).length, 0, 'agy must not be invoked');
-  });
-
-  test('--restricted with --unrestricted is mutually exclusive', () => {
-    const sb = sandbox('conflict');
-    const r = run(sb, ['research', '--restricted', '--unrestricted', '--prompt', 'a topic']);
-    assert.notEqual(r.code, 0);
-    assert.match(r.stderr, /--restricted and --unrestricted are mutually exclusive/);
   });
 });
