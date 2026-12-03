@@ -277,7 +277,7 @@ test('a mixed streak is called failures, a missing token never resets it, and a 
   assert.deepEqual(askedHomes(sb3, asked), ['a', 'b']);
 });
 
-test('an agy that ignores SIGTERM is killed, and the next account starts only after it is gone', async () => {
+test('an agy that ignores SIGTERM is killed, and the next account starts only after it is gone', { skip: process.platform === 'win32' && 'child.kill() is TerminateProcess on Windows; agy cannot ignore it, so there is nothing to escalate' }, async () => {
   const sb = sandbox('pool-quota-sigkill');
   seedPool(sb, accounts4);
   const asked = path.join(sb.root, 'kill.jsonl');
@@ -323,7 +323,7 @@ test('the progress line fits the terminal, restarts its clock per account, and g
   }
 });
 
-test('Ctrl+C ends the refresh, keeps what was fetched, leaves the rest pending, and exits 130', async () => {
+test('Ctrl+C ends the refresh, keeps what was fetched, leaves the rest pending, and exits 130', { skip: process.platform === 'win32' && "child.kill('SIGINT') is TerminateProcess on Windows; the companion's handler never runs" }, async () => {
   const sb = sandbox('pool-quota-sigint');
   seedPool(sb, accounts4);
   const asked = path.join(sb.root, 'asked.jsonl');
