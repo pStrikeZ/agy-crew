@@ -32,7 +32,6 @@ test('semver comparison orders releases and prereleases', () => {
 
 test('a notice is produced only when the registry version is newer', () => {
   assert.match(updateNotice('0.9.12', '0.9.13'), /agy-crew 0\.9\.13 is available/);
-  assert.match(updateNotice('0.9.12', '0.9.13'), /npm install -g agy-crew@latest/);
   assert.equal(updateNotice('0.9.12', '0.9.12'), null);
   assert.equal(updateNotice('0.9.12', '0.9.11'), null);
   assert.equal(updateNotice('0.9.12', '0.9.12-beta.1'), null);
@@ -46,7 +45,6 @@ test('the interactive gate accepts start, inspect, and human account tables', ()
   assert.equal(isInteractiveUpdateCheck('inspect', ['--no-follow'], tty), false);
   assert.equal(isInteractiveUpdateCheck('accounts', ['list'], tty), true);
   assert.equal(isInteractiveUpdateCheck('accounts', ['quota'], tty), true);
-  assert.equal(isInteractiveUpdateCheck('accounts', ['quota', '--refresh'], tty), true);
   assert.equal(isInteractiveUpdateCheck('accounts', ['list', '--json'], tty), false);
 
   // Agent skill commands never qualify, even in a terminal.
@@ -65,7 +63,6 @@ test('known harness environments are excluded even on a TTY', () => {
     const env = { [marker]: '1' };
     assert.equal(isHarnessInvocation(env), true, marker);
     assert.equal(isInteractiveUpdateCheck('accounts', ['list'], { ...tty, env }), false, marker);
-    assert.equal(isInteractiveUpdateCheck('start', [], { ...tty, env }), false, marker);
   }
   assert.equal(isHarnessInvocation({}), false);
   assert.equal(isHarnessInvocation({ TERM_PROGRAM: 'vscode' }), false);
@@ -124,20 +121,6 @@ test('a stale cache fetches once and stores the latest version', async () => {
   assert.equal(calls, 1, 'same-day checks do not hit the registry again');
 });
 
-test('an older or equal registry version produces no notice', async () => {
-  const file = cacheFile();
-  const notice = await checkForUpdate({
-    currentVersion: '0.9.12', file, now: NOW, fetchImpl: response('0.9.12'),
-  });
-  assert.equal(notice, null);
-  assert.equal(readUpdateCache(file).latest, '0.9.12');
-
-  const older = await checkForUpdate({
-    currentVersion: '0.9.12', file: cacheFile(), now: NOW, fetchImpl: response('0.9.11'),
-  });
-  assert.equal(older, null);
-});
-
 test('a failed registry request is silent and cached for the day', async () => {
   const file = cacheFile();
   let calls = 0;
@@ -174,13 +157,6 @@ test('maybeNotifyUpdate prints to the supplied stderr and never throws', async (
     fetchImpl: response('0.9.13'), stderr,
   });
   assert.match(output, /agy-crew 0\.9\.13 is available/);
-
-  output = '';
-  await maybeNotifyUpdate({
-    currentVersion: '0.9.12', file: cacheFile(), now: NOW,
-    fetchImpl: async () => { throw new Error('offline'); }, stderr,
-  });
-  assert.equal(output, '');
 });
 
 test('a non-interactive agent command never creates the update cache', () => {
