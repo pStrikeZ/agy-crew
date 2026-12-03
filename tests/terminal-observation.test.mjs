@@ -100,6 +100,8 @@ test('observe during a pending wait never duplicates its large final report', as
   await waitForCalls(sb, 1);
   const waiter = spawn(process.execPath, [COMPANION, 'wait', id], { cwd: sb.repo, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
+  // Decode as one stream: a chunk boundary can split a multi-byte character.
+  waiter.stdout.setEncoding('utf8'); waiter.stderr.setEncoding('utf8');
   waiter.stdout.on('data', data => { stdout += data; }); waiter.stderr.on('data', data => { stderr += data; });
   const done = new Promise(resolve => waiter.on('close', resolve));
   const running = run(sb, ['observe', id]);

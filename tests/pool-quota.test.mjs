@@ -326,6 +326,7 @@ test('Ctrl+C ends the refresh, keeps what was fetched, leaves the rest pending, 
       FAKE_AGY_USAGE_HANG: 'b@x', AGY_CREW_USAGE_TIMEOUT_MS: '20000', FAKE_AGY_ENV_FILE: asked },
   });
   let stdout = '';
+  child.stdout.setEncoding('utf8');
   child.stdout.on('data', (c) => { stdout += c; });
   const done = new Promise((resolve) => child.on('close', (code) => resolve(code)));
   const deadline = Date.now() + 10_000;
