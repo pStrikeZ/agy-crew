@@ -272,7 +272,7 @@ review --prompt "Review the patch at /tmp/change.patch"
 | `accounts parallel <name> [<n>]` | 一个账号同时可以被多少个由 agent（skill）发起的任务持有。不带 `<n>` 时显示当前上限；带上时设为 1–64，未设置视为 1。修改不要求账号空闲，也不会改动令牌。交互式 `start`/`omp` 仍独占账号；凭据处于借用中时该上限不生效 |
 | `accounts cooldown clear <name> [--family <f>]` | 清除该账号的冷却记录，可只清某个配额池（用其中任一家族名指定），不指定则全部清除 |
 | `accounts cooldown record <name> --family <f> --retry-at <time>` | 记录一条在 agy-crew 之外观察到的额度冷却，持续到给定的 ISO 8601 时间。时间已过，或早于正在生效的冷却时，不做任何改动。`--json` 输出 `{ "cooldown": ... }`，即此后生效的冷却 |
-| `accounts hold acquire <name> --pid <pid> [--family <f>] [--json]` / `accounts hold release <id> [--json]` | 在其他进程使用某个账号的凭据期间，让 agy-crew 不再使用它。见[外部持有](#外部持有) |
+| `accounts hold acquire <name> --pid <pid> [--family <f> [--borrow]] [--json]` / `accounts hold release <id> [--json]` | 在其他进程使用某个账号的凭据期间，让 agy-crew 不再使用它。见[外部持有](#外部持有) |
 | `start [<name>] [--model <id>] [--real-home\|--shared-home] [-- <agy args>...]` | 在当前终端、当前目录下、默认在共享 home 中（也可用真正的 HOME）交互式运行 agy，使用 `<name>` 的凭据；不带账号名时使用某个有额度的空闲账号的凭据。见[交互式会话](#交互式会话) |
 | `omp --use-at-my-own-risk [<name>] [--family <f>] [-- <omp args>...]` | 用一个被持有的池账号运行 omp。该参数必填：自带 omp 扩展只在本次运行期间写入 `~/.omp/agent/extensions/agy-crew-omp.ts`，omp 退出时删除。`install` 不写该文件，也不会覆盖用户放在那里的文件 |
 | `accounts rename <old> <new>` | 重命名空闲账号：目录、冷却记录、配额快照和会话绑定一并迁移。账号处于租约或借用中、正在为共享会话出借凭据、或新名字已被占用或不合法时拒绝 |
@@ -348,11 +348,13 @@ review --prompt "Review the patch at /tmp/change.patch"
 
 ### 外部持有
 
-agy-crew 之外的进程如果用某个池账号凭据的副本运行 agy，可以在使用期间持有（hold）该账号。被持有的账号不会被 `auto` 选中，也不会出借凭据；显式 `--account <name>` 指定它时在启动前报错；绑定在它上面的会话与账号处于冷却时一样，借用其他账号的凭据继续。`list` 中它显示为 `held`，`remove` 和 `login` 会拒绝它。
+agy-crew 之外的进程如果用某个池账号的凭据运行 agy（凭据副本，或直接使用该账号的 HOME），可以在使用期间持有（hold）该账号。被持有的账号不会被 `auto` 选中，也不会出借凭据；显式 `--account <name>` 指定它时在启动前报错；绑定在它上面的会话与账号处于冷却时一样，借用其他账号的凭据继续。`list` 中它显示为 `held`，`remove` 和 `login` 会拒绝它。
 
 `accounts hold acquire <name> --pid <pid>` 在一次加锁更新中完成下面的检查，并把持有记录为一条 `role: "hold"`、属于 `<pid>` 的租约。持有在 `accounts hold release <id>` 时结束，或在 `<pid>` 退出后的下一次加锁更新中被清理。同一个 pid 再次申请时返回已有的持有。
 
-持有方使用的是自己那份凭据副本，所以 agy-crew 里这份是否停用、是否需要登录都不影响持有。以下情况会拒绝持有：agy-crew 中没有该账号（`unknown`）；账号有任何其他租约或借用，包括其他 pid 的持有（`busy`）；给出 `--family <f>` 时，该家族正在冷却或配额快照显示已耗尽（原因取冷却的原因，通常为 `quota_exhausted`，并带 `retry_at`）。被拒绝时以 1 退出，错误信息输出到标准错误；带 `--json` 时还会在标准输出打印 `{ "refused": { "reason", "message", "retry_at"? } }`。持有成功时输出 `{ "hold": { "id", "account", "role", "pid", "started_at", ... } }`。
+账号是否停用、是否需要登录都不会使持有被拒绝；直接在账号 HOME 中运行 agy 的持有方应先查看 `list`。以下情况会拒绝持有：agy-crew 中没有该账号（`unknown`）；账号有任何其他租约或借用，包括其他 pid 的持有（`busy`）；给出 `--family <f>` 时，该家族正在冷却或配额快照显示已耗尽（原因取冷却的原因，通常为 `quota_exhausted`，并带 `retry_at`）。被拒绝时以 1 退出，错误信息输出到标准错误；带 `--json` 时还会在标准输出打印 `{ "refused": { "reason", "message", "retry_at"? } }`。持有成功时输出 `{ "hold": { "id", "account", "role", "pid", "started_at", ... } }`。
+
+**借用凭据。** 在账号 HOME 中接续会话的持有方可以加上 `--borrow`（需要同时给出 `--family`）。当持有本会因额度被拒绝、且该账号没有任何租约、借用或持有时，改为像任务一样借用凭据：由一个对该家族有额度的空闲账号把令牌借入该账号的 HOME（见[凭据借用](#凭据借用)）。此时持有成功，`role` 为 `"loan"`，`lender` 为出借账号；持有方应把本次运行中的额度失败记到出借方。借来的凭据只支持这一次运行，借用结束前再次申请该账号会得到 `busy`。`accounts hold release <id>` 结束借用并放回双方的令牌；持有方先退出时，由下一次加锁更新完成。没有可出借的账号时，仍按原来的原因拒绝。
 
 ### 交互式会话
 

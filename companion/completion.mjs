@@ -45,7 +45,7 @@ const ACCOUNTS = {
   'start-home': { args: ['starthome'], flags: [] },
   quota: { args: ['account*'], flags: ['--refresh', '--json'] },
   cooldown: { sub: { clear: { args: ['account'], flags: ['--family'] }, record: { args: ['account'], flags: ['--family', '--retry-at'] } } },
-  hold: { sub: { acquire: { args: ['account'], flags: ['--pid', '--family', '--json'] }, release: { args: [], flags: ['--json'] } } },
+  hold: { sub: { acquire: { args: ['account'], flags: ['--pid', '--family', '--borrow', '--json'] }, release: { args: [], flags: ['--json'] } } },
 };
 
 export const MODELS = [

@@ -235,6 +235,34 @@ test('hold acquire refuses unknown, busy and cooling accounts, but not disabled 
   assert.equal(run(sb, ['accounts', 'hold', 'acquire', 'cool']).code, 1, '--pid is required');
 });
 
+test('hold acquire --borrow holds a cooling account on a lent credential until release', () => {
+  const sb = sandbox('pool-hold-borrow');
+  const later = new Date(Date.now() + 3600_000).toISOString();
+  seedPool(sb, [{ name: 'a', email: 'a@example.com' }, { name: 'b', email: 'b@example.com' }],
+    (p) => { p.cooldowns[`a|gemini`] = { retry_at: later }; });
+  const ownToken = fs.readFileSync(tokenFileOf(sb, 'a'), 'utf8');
+  const acquire = (...extra) => run(sb, ['accounts', 'hold', 'acquire', 'a', '--pid', String(process.pid), '--family', FAMILY, '--json', ...extra]);
+  assert.equal(run(sb, ['accounts', 'hold', 'acquire', 'a', '--pid', String(process.pid), '--borrow']).code, 1, '--borrow needs --family');
+
+  const held = acquire('--borrow');
+  assert.equal(held.code, 0, held.stderr);
+  const { hold } = JSON.parse(held.stdout);
+  assert.deepEqual([hold.account, hold.role, hold.lender], ['a', 'loan', 'b']);
+  assert.equal(emailOfToken(tokenFileOf(sb, 'a')), 'b@example.com', "a's HOME runs on b's credential");
+  assert.equal(JSON.parse(acquire('--borrow').stdout).refused.reason, 'busy', 'a lent credential supports one run');
+  assert.equal(JSON.parse(run(sb, ['accounts', 'hold', 'acquire', 'b', '--pid', String(process.pid), '--json']).stdout).refused.reason, 'busy');
+
+  assert.deepEqual(JSON.parse(run(sb, ['accounts', 'hold', 'release', hold.id, '--json']).stdout), { released: true });
+  assert.equal(fs.readFileSync(tokenFileOf(sb, 'a'), 'utf8'), ownToken);
+  assert.equal(emailOfToken(tokenFileOf(sb, 'b')), 'b@example.com');
+  assert.deepEqual([readPool(sb).loans, readPool(sb).leases], [[], []]);
+
+  seedPool(sb, [{ name: 'a', email: 'a@example.com' }, { name: 'b', email: 'b@example.com' }],
+    (p) => { p.cooldowns[`a|gemini`] = { retry_at: later }; p.cooldowns[`b|gemini`] = { retry_at: later }; });
+  const refused = JSON.parse(acquire('--borrow').stdout).refused;
+  assert.deepEqual([refused.reason, refused.retry_at], ['quota_exhausted', later], 'without a lender the quota refusal stands');
+});
+
 test('cooldown record adds a quota cooldown and never shortens one in force', () => {
   const sb = sandbox('pool-cooldown-record');
   seedPool(sb, [{ name: 'a', email: 'a@example.com' }]);

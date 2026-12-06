@@ -14,8 +14,8 @@ import { PRODUCT } from './identity.mjs';
 import { accountEnv } from './pool/env.mjs';
 import { accountDir, accountHome, accountSettingsPath, beginSharedFiles, loadPool, poolExists, poolPaths, settleShared,
   realHome, sharedHome, START_HOMES, startHomeMode, tokenPath, updatePool, validateAccountName, PoolError } from './pool/state.mjs';
-import { accountInLoan } from './pool/loans.mjs';
-import { activeCooldown, chooseLender, DEFAULT_PARALLEL, exhaustedSnapshot, findAccount, holdOn, parallelOf } from './pool/select.mjs';
+import { accountInLoan, beginLoan, endLoan } from './pool/loans.mjs';
+import { activeCooldown, chooseLender, DEFAULT_PARALLEL, exhaustedSnapshot, findAccount, holdOn, leasesOn, parallelOf } from './pool/select.mjs';
 import { cooldownKey, modelFamily } from './pool/results.mjs';
 import { readToken } from './pool/token.mjs';
 import { planRefresh, refreshQuotas, usageTimeoutMs } from './pool/quota.mjs';
@@ -401,7 +401,7 @@ function cmdCooldownRecord(opts) {
   out(cooldown ? `Cooldown for ${name} ${opts.family} until ${cooldown.retry_at}.` : `No cooldown recorded for ${name} ${opts.family}: ${opts['retry-at']} has passed.`);
 }
 
-const HOLD_USAGE = 'usage: accounts hold acquire <name> --pid <pid> [--family <family>] [--json] | accounts hold release <id> [--json]';
+const HOLD_USAGE = 'usage: accounts hold acquire <name> --pid <pid> [--family <family> [--borrow]] [--json] | accounts hold release <id> [--json]';
 
 /** Why a process outside agy-crew may not hold this account now, or null.
  *  The holder runs its own copy of the credential, so only what concerns the
@@ -419,18 +419,36 @@ function holdRefusal(pool, name, family, pid, now) {
   return { reason: cooling?.reason || 'quota_exhausted', retry_at: retryAt, message: `account ${name} has no ${family} quota until ${retryAt}` };
 }
 
+/** A hold on `name` that runs with another account's credential, for a
+ *  process that continues a conversation kept in `name`'s HOME while `name`
+ *  has no quota: the loan agy-crew's own runs take, owned by `pid`. Needs an
+ *  account nothing else uses, since its HOME carries the lent token. */
+function borrowingHold(pool, name, family, pid, now) {
+  if (leasesOn(pool, name).length) return null;
+  const lender = chooseLender(pool, { family, exclude: [name], now });
+  if (!lender) return null;
+  const loan = beginLoan(pool, { borrower: name, lender, pid });
+  loan.hold = true;
+  return { id: loan.id, account: name, role: 'loan', pid, lender, started_at: loan.started_at };
+}
+
 /** Let another process that runs agy with this account's credential keep
  *  agy-crew off it: a held account is never picked, never lends, and refuses
- *  an explicit --account. The hold ends with `release`, or when its process exits. */
+ *  an explicit --account. With --borrow, an account out of quota for --family
+ *  is held on a credential lent by an idle account instead of refused. The
+ *  hold ends with `release`, or when its process exits. */
 function cmdHold(opts) {
   const action = opts._[1];
   if (action === 'acquire') {
     const name = opts._[2];
     const pid = Number(opts.pid);
     if (!Number.isInteger(pid) || pid <= 1) throw new PoolError(HOLD_USAGE);
-    if (!name) throw new PoolError(HOLD_USAGE);
+    if (!name || (opts.borrow && !opts.family)) throw new PoolError(HOLD_USAGE);
     const outcome = updatePool((pool) => {
-      const refused = holdRefusal(pool, name, opts.family, pid, Date.now());
+      const now = Date.now();
+      const refused = holdRefusal(pool, name, opts.family, pid, now);
+      const borrowed = refused?.retry_at && opts.borrow ? borrowingHold(pool, name, opts.family, pid, now) : null;
+      if (borrowed) return { hold: borrowed };
       if (refused) return { refused };
       const current = holdOn(pool, name);
       if (current) return { hold: current };
@@ -448,6 +466,7 @@ function cmdHold(opts) {
     const id = opts._[2];
     if (!id) throw new PoolError(HOLD_USAGE);
     const released = updatePool((pool) => {
+      if (pool.loans.some((l) => l.id === id && l.hold)) { endLoan(pool, id); return true; }
       const before = pool.leases.length;
       pool.leases = pool.leases.filter((l) => !(l.id === id && l.role === 'hold'));
       return pool.leases.length < before;
