@@ -20,6 +20,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // process at a throwaway directory. Sandboxed runs below override it with the
 // sandbox's own home.
 process.env.AGY_CREW_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-crew-test-global-'));
+// A pooled run that goes through asks agy for the account's quota in a detached
+// process; suites that do not test that must not race it. Tests turn it back on.
+process.env.AGY_CREW_QUOTA_AFTER_JOB = '0';
 export const COMPANION = path.join(HERE, '..', 'companion', 'agy-companion.mjs');
 export const FAKE_AGY = path.join(HERE, 'fake-agy.mjs');
 

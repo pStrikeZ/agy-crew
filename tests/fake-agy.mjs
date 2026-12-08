@@ -32,6 +32,7 @@
  *                            write the file-token marker to the log and a token
  *                            for this email under $HOME; FAKE_AGY_LOGIN_FAIL=1
  *                            writes nothing and exits 1
+ *   FAKE_AGY_QUOTA_RESETS_IN the "Resets in" of that failure (default 2h3m)
  *   FAKE_AGY_QUOTA_EMAILS    comma list: runs whose $HOME token email is listed
  *                            answer ERROR / empty / RESOURCE_EXHAUSTED
  *                            (FAKE_AGY_QUOTA_AFTER_CONVERSATION=0 omits the
@@ -239,7 +240,7 @@ if (process.env.FAKE_AGY_ERROR) payload.error = process.env.FAKE_AGY_ERROR;
 if (quotaHit) {
   payload.status = 'ERROR';
   payload.response = '';
-  payload.error = 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 2h3m.';
+  payload.error = `RESOURCE_EXHAUSTED: Individual quota reached. Resets in ${process.env.FAKE_AGY_QUOTA_RESETS_IN || '2h3m'}.`;
   if (!withConversation) delete payload.conversation_id;
 }
 if (unavailableHit) {

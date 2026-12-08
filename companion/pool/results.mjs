@@ -56,6 +56,11 @@ export function classifyFailureText(text) {
   return null;
 }
 
+/** agy says "Individual quota reached" for the 5-hour and the weekly limit
+ *  alike; only how far away the reset is tells them apart. */
+const SHORT_WINDOW_MS = 5 * 3_600_000 + 60_000;
+export const exhaustedWindow = (resetsInMs) => (resetsInMs <= SHORT_WINDOW_MS ? 'short' : 'weekly');
+
 /** "Resets in 2h3m" / "1d 4h" / "45s" -> milliseconds, or null. */
 export function parseResetsIn(text) {
   const m = /resets in ((?:\d+\s*[dhms]\s*)+)/i.exec(String(text || ''));

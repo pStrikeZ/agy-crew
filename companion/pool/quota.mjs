@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { accountEnv } from './env.mjs';
-import { accountDir, accountHome, updatePool } from './state.mjs';
+import { accountDir, accountHome, poolPaths, updatePool } from './state.mjs';
 import { quotaPool } from './results.mjs';
 import { readToken } from './token.mjs';
 
@@ -180,6 +180,33 @@ function runUsage(name, agyCommand, signal) {
   });
 }
 
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+const USAGE_LOCK_POLL_MS = 200;
+
+/** Only one `agy /usage` runs on this machine at a time, whoever starts it (a
+ *  `quota --refresh`, or the refresh after a job): parallel requests for
+ *  several Google accounts from one machine look like abuse. The lock is a
+ *  file holding its owner's pid; a dead owner's lock is taken over. Waits for
+ *  at most `waitMs`; resolves to a release function, or null on timeout. */
+export async function acquireUsageLock({ waitMs = usageTimeoutMs() * 4, signal } = {}) {
+  const file = path.join(poolPaths().root, 'quota-usage.lock');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
+      return () => { try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file, { force: true }); } catch { /* gone */ } };
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    let owner = NaN;
+    try { owner = Number(fs.readFileSync(file, 'utf8')); } catch { continue; }
+    if (!(owner > 0) || !alive(owner)) { try { fs.rmSync(file, { force: true }); } catch { /* raced */ } continue; }
+    if (Date.now() >= deadline || signal?.aborted) return null;
+    await new Promise((resolve) => setTimeout(resolve, USAGE_LOCK_POLL_MS));
+  }
+}
+
 /** Ask agy for one account's quota. Never throws, never prints tokens.
  *  onStage('query') reports what it is waiting on. */
 export async function fetchSnapshot(name, { agyCommand }, onStage = () => {}, signal = undefined) {
@@ -251,7 +278,21 @@ export async function refreshQuotas(names, deps, progress = {}, { signal, explic
     if (signal?.aborted) { aborted = true; notReached.push(...askable(names.slice(i))); break; }
     if (onLoan.has(name)) { progress.skip?.(name, 'credential on loan to a running job'); continue; }
     progress.stage?.(name, 'start');
-    const result = await fetchSnapshot(name, deps, (stage) => progress.stage?.(name, stage), signal);
+    const release = await acquireUsageLock({ signal });
+    if (!release) {
+      if (signal?.aborted) { aborted = true; notReached.push(...askable(names.slice(i))); break; }
+      notReached.push(...askable(names.slice(i)));
+      tripped = { at: i, total: names.length, left: notReached.length, kind: 'busy', streak: 0 };
+      progress.trip?.(tripped);
+      break;
+    }
+    if (deps.skipIf?.(name)) { release(); progress.skip?.(name, 'refreshed meanwhile'); continue; }
+    let result;
+    try {
+      result = await fetchSnapshot(name, deps, (stage) => progress.stage?.(name, stage), signal);
+    } finally {
+      release();
+    }
     // Ctrl+C reaches agy too: let our own SIGINT handler run before a dying agy is counted as a failure.
     if (result.snapshot.error && signal) await new Promise((resolve) => setTimeout(resolve, 30));
     if (result.kind === 'aborted' || signal?.aborted) { aborted = true; notReached.push(...askable(names.slice(i))); break; }

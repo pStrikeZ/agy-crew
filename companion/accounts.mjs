@@ -751,6 +751,23 @@ async function cmdQuota(opts, deps) {
   out(lines.join('\n'));
 }
 
+/** `_quota-after-job <name> <since>` (internal, detached): one `/usage` for
+ *  the account whose credential a finished job used, so the pool learns what
+ *  the job cost. Skipped when the account is gone, disabled or signed out, or
+ *  a refresh since the job ended already has data. Waits its turn behind any
+ *  other refresh; never prints. */
+export async function refreshAfterJob(name, since, deps) {
+  const pool = poolExists() ? loadPool() : null;
+  const account = pool && findAccount(pool, name);
+  if (!account || account.disabled || account.auth_error_at) return;
+  const fresh = (p) => {
+    const snap = p.quota?.[name];
+    return !!snap && !snap.error && Date.parse(snap.refreshed_at) >= Date.parse(since);
+  };
+  if (fresh(pool)) return;
+  await refreshQuotas([name], { ...deps, skipIf: () => fresh(loadPool()) }, {}, { explicit: true });
+}
+
 /** settings.json of every pool account, for `setup --apply`. */
 export function poolSettingsFiles() {
   const files = loadPool().accounts.map((a) => ({ name: a.name, file: accountSettingsPath(accountHome(a.name)) }));

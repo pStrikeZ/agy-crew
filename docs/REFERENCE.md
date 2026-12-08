@@ -335,7 +335,12 @@ Progress goes to stderr and only on a terminal: one line that rewrites itself, `
 
 A failure of the account itself (`auth`, `no_token`) does not stop the run. Two failures in a row of any other kind (timeouts, agy not starting, unreadable reports) end it with `✗ 2 timeouts in a row · stopped at 5/9 · 4 left on cache`, since the rest would only wait out the same fault; accounts not reached keep their snapshots. Ctrl+C ends it the same way and the command exits 130. Accounts that failed or were not reached are recorded in `pool.json` as `quota_run.pending`. A `--refresh` without account names, started within 3 minutes of such a run, asks only those accounts; after a complete run or a longer gap it asks everyone. Naming accounts always asks exactly those and leaves what is still owed.
 
-A refreshed snapshot with remaining quota above zero for a pool clears that account's cooldowns for the families in that pool. Tokens are never printed. **Network access happens only in `accounts quota --refresh`**, never during dispatch.
+A refreshed snapshot with remaining quota above zero for a pool clears that account's cooldowns for the families in that pool. Tokens are never printed. Only one `agy -p /usage` runs on the machine at a time, whoever starts it: each waits on `quota-usage.lock` in the pool directory (a dead owner's lock is taken over). A `--refresh` that cannot get it within four timeouts stops with `✗ another quota refresh kept agy busy · stopped at 0/9 · 9 left on cache`, leaving the rest pending.
+
+**Quota the pool learns on its own.** Two things besides `accounts quota --refresh` update snapshots:
+
+- A quota failure records what it says. `Individual quota reached` names neither window, so the reset decides: within five hours it is the 5-hour window, further away the weekly one. That window becomes `{ remaining: 0, reset_at, observed_at, source: "quota_exhausted" }` in the snapshot of the account whose credential failed (and in its `last_good`, if its last refresh failed); the other window keeps its last reading and `refreshed_at` is unchanged. A failure without a `Resets in` only records the cooldown.
+- A pooled run that goes through starts one `agy -p /usage`, in a detached process, for the account whose credential made the request: on a borrowed credential that is the lender, since the borrower already ran out. The run does not wait for it. It is skipped when that account is disabled or needs login, or a refresh since the run ended already has data. `AGY_CREW_QUOTA_AFTER_JOB=0` turns it off. `/usage` starts no agent turn and spends no quota.
 
 An account whose credential is on loan to a running job is skipped (the table shows `~ <name>  in use`) and keeps its last snapshot: its token file then holds the lender's credential, so a query would record the lender's quota under the borrower's name.
 
@@ -346,6 +351,7 @@ An account whose credential is on loan to a running job is skipped (the table sh
 | `AGY_CREW_ACCOUNT` | Default for `--account` (`auto`, `live` or an account name) |
 | `AGY_CREW_HOME` | Moves the global directory `~/.agy-crew/`, including the pool and its accounts |
 | `AGY_CREW_USAGE_TIMEOUT_MS` | Milliseconds `accounts quota --refresh` waits for each `agy -p /usage` (default 20000) |
+| `AGY_CREW_QUOTA_AFTER_JOB` | `0` stops a finished pooled run from refreshing the quota of the account it used |
 | `AGY_CREW_NO_UPDATE_CHECK` | `1` disables the daily npm update check on interactive `start` / full-screen `inspect` |
 
 ### State layout

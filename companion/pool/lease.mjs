@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { accountEnv } from './env.mjs';
 import { accountHome, liveView, loadPool, poolExists, updatePool } from './state.mjs';
-import { cooldownKey, parseResetsIn } from './results.mjs';
+import { cooldownKey, exhaustedWindow, parseResetsIn, quotaPool } from './results.mjs';
 import { chooseAccount, chooseLender, findAccount, leasesOn } from './select.mjs';
 import { beginLoan, endLoan } from './loans.mjs';
 
@@ -85,17 +85,35 @@ const UNAVAILABLE_COOLDOWN_MS = 3 * 60_000;
  *  cooldown that is still running. Returns the cooldown now in force. */
 export function recordCooldown(name, family, text, jobId, kind = 'quota_exhausted') {
   const now = Date.now();
-  const wait = kind === 'upstream_unavailable' ? UNAVAILABLE_COOLDOWN_MS : (parseResetsIn(text) ?? DEFAULT_COOLDOWN_MS);
+  const resetsIn = kind === 'quota_exhausted' ? parseResetsIn(text) : null;
+  const wait = kind === 'upstream_unavailable' ? UNAVAILABLE_COOLDOWN_MS : (resetsIn ?? DEFAULT_COOLDOWN_MS);
   const cooldown = { retry_at: new Date(now + wait).toISOString(),
     reason: kind, recorded_at: new Date(now).toISOString(), job_id: jobId || null,
     message: String(text).trim().slice(0, 500) };
   return updatePool((pool) => {
+    if (resetsIn) recordExhaustedWindow(pool, name, family, resetsIn, cooldown);
     const key = cooldownKey(name, family);
     const current = pool.cooldowns[key];
     if (kind === 'upstream_unavailable' && current && Date.parse(current.retry_at) > Date.parse(cooldown.retry_at)) return current;
     pool.cooldowns[key] = cooldown;
     return cooldown;
   });
+}
+
+/** A quota failure is a quota reading too: the window it names is empty until
+ *  the reported reset. It goes into the account's snapshot (and the last good
+ *  data a failed refresh keeps showing), so the quota table and account
+ *  ranking agree with the cooldown without asking agy. The other window keeps
+ *  its last reading. Only a failure that said when it resets is recorded. */
+function recordExhaustedWindow(pool, name, family, resetsIn, cooldown) {
+  if (!pool.accounts.some((a) => a.name === name)) return;
+  const window = { remaining: 0, reset_at: cooldown.retry_at, observed_at: cooldown.recorded_at, source: 'quota_exhausted' };
+  const group = quotaPool(family);
+  const key = exhaustedWindow(resetsIn);
+  pool.quota ||= {};
+  const snapshot = pool.quota[name] ||= { refreshed_at: null, pools: {}, error: null, error_kind: null };
+  (snapshot.pools[group] ||= {})[key] = window;
+  if (snapshot.error && snapshot.last_good?.pools) (snapshot.last_good.pools[group] ||= {})[key] = { ...window };
 }
 
 /** agy rejected the model on this account: auto selection skips it for this family for a day. */
