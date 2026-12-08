@@ -351,7 +351,7 @@ An account whose credential is on loan to a running job is skipped (the table sh
 | Variable | Effect |
 |---|---|
 | `AGY_CREW_ACCOUNT` | Default for `--account` (`auto`, `live` or an account name) |
-| `AGY_CREW_HOME` | Moves the global directory `~/.agy-crew/`, including the pool and its accounts |
+| `AGY_CREW_HOME` | Moves the global directory `~/.agy-crew/`, including the pool and its accounts. Every agy a pool account runs (jobs, `start`, quota refreshes) gets it set to the directory in use, since its HOME is the account's or the shared one: an agy-crew that agy runs in turn, such as a skill inside a `start` session, finds the same pool |
 | `AGY_CREW_USAGE_TIMEOUT_MS` | Milliseconds `accounts quota --refresh` waits for each `agy -p /usage` (default 20000) |
 | `AGY_CREW_STATUSLINE` | `0` launches `start` sessions without the status-line tap, so their quota is not collected |
 | `AGY_CREW_QUOTA_AFTER_JOB` | `0` stops a finished pooled run from refreshing the quota of the account it used |

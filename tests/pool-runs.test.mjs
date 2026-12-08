@@ -33,6 +33,7 @@ test('a pooled run uses the private HOME with file-token markers and reports its
   assert.equal(call.HOME, accountHomeOf(sb, 'a'));
   if (process.platform === 'win32') assert.equal(call.USERPROFILE, accountHomeOf(sb, 'a'));
   assert.equal(call.account_email, 'a@x');
+  assert.equal(call.AGY_CREW_HOME, path.join(sb.home, '.agy-crew'), 'an agy-crew run by this agy finds the same pool');
 
   const pool = readPool(sb);
   assert.deepEqual(pool.leases, [], 'the lease is released after the run');

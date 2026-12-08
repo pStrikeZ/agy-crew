@@ -4,8 +4,7 @@
 // status line command, unchanged, and let its output be the status line;
 // meanwhile store the quota in the payload as the lent account's snapshot.
 //   AGY_CREW_STATUSLINE_ACCOUNT  the pool account whose credential agy uses
-//   AGY_CREW_STATUSLINE_POOL     the pool directory: agy runs this with the
-//                                session HOME, which may not be the user's
+//   AGY_CREW_HOME                the pool, pinned by the session's environment
 //   AGY_CREW_STATUSLINE_NEXT     the user's statusLine setting, as JSON; unset
 //                                when there is none (agy's own line is stacked
 //                                instead and this prints nothing)
@@ -54,7 +53,6 @@ function runNext(command, raw) {
   const env = { ...process.env };
   delete env.AGY_CREW_STATUSLINE_NEXT;
   delete env.AGY_CREW_STATUSLINE_ACCOUNT;
-  delete env.AGY_CREW_STATUSLINE_POOL;
   return new Promise((resolve) => {
     let child;
     try {
@@ -76,7 +74,6 @@ const running = command ? runNext(command, raw) : Promise.resolve(0);
 let payload = null;
 try { payload = JSON.parse(raw.toString('utf8')); } catch { /* nothing to record */ }
 if (payload && process.env.AGY_CREW_STATUSLINE_ACCOUNT) {
-  if (process.env.AGY_CREW_STATUSLINE_POOL) process.env.AGY_CREW_HOME = process.env.AGY_CREW_STATUSLINE_POOL;
   const { recordPayloadQuota } = await import('./pool/statusline.mjs');
   recordPayloadQuota(payload, process.env.AGY_CREW_STATUSLINE_ACCOUNT);
 }

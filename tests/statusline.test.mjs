@@ -28,8 +28,8 @@ const payload = (extra = {}) => ({
 /** Run the tap like agy does. `keepOpen` leaves stdin open after the payload. */
 function tap(sb, input, env = {}, { keepOpen = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [TAP], { cwd: sb.repo, env: { ...process.env, HOME: sb.home,
-      AGY_CREW_HOME: path.join(sb.root, 'wrong-pool'), AGY_CREW_STATUSLINE_POOL: globalHomeOf(sb), ...env } });
+    const child = spawn(process.execPath, [TAP], { cwd: sb.repo, env: { ...process.env, HOME: path.join(sb.root, 'session-home'),
+      AGY_CREW_HOME: globalHomeOf(sb), ...env } });
     let stdout = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (c) => { stdout += c; });
@@ -66,7 +66,6 @@ test('the tap passes the payload to the user\'s status line, shows its output an
   const snapshot = readPool(sb).quota.a;
   assert.equal(snapshot.source, 'statusline');
   assert.deepEqual(snapshot.pools.gemini, { short: { remaining: 0.6, reset_at: '2031-01-01T05:00:00.000Z' }, weekly: { remaining: 0.8, reset_at: '2031-01-07T00:00:00.000Z' } });
-  assert.equal(fs.existsSync(path.join(sb.root, 'wrong-pool')), false, 'the pool comes from AGY_CREW_STATUSLINE_POOL, not the session HOME');
 });
 
 test('with no status line of the user\'s the tap prints nothing, and does not wait for agy to close stdin', async () => {
@@ -162,7 +161,7 @@ test('launch: the session\'s status line moves behind the tap through --settings
   assert.deepEqual(statusLineLaunch(home, ['x'], 'a', { AGY_CREW_STATUSLINE: '0' }), { args: ['x'], env: {} });
 });
 
-test('start runs agy with the tap and tells it the lent account and the pool', async () => {
+test('start runs agy with the tap, tells it the lent account, and pins the pool for the shared HOME', async () => {
   const sb = sandbox('tap-start');
   seedPool(sb, [{ name: 'a', email: 'a@x' }]);
   const envFile = path.join(sb.root, 'env.jsonl');
@@ -173,6 +172,8 @@ test('start runs agy with the tap and tells it the lent account and the pool', a
   assert.match(JSON.parse(argv[1]).statusLine.command, /statusline\.mjs/);
   assert.deepEqual(argv.slice(2), ['--continue']);
   const [call] = envCalls(envFile);
-  assert.deepEqual(call.statusline, { AGY_CREW_STATUSLINE_ACCOUNT: 'a', AGY_CREW_STATUSLINE_POOL: globalHomeOf(sb) });
+  assert.deepEqual(call.statusline, { AGY_CREW_STATUSLINE_ACCOUNT: 'a' });
+  assert.equal(call.HOME, path.join(globalHomeOf(sb), 'shared', 'home'));
+  assert.equal(call.AGY_CREW_HOME, globalHomeOf(sb), 'the session, its status line and any agy-crew inside it find this pool');
   writePool(sb, readPool(sb)); // the pool is still readable after the session
 });

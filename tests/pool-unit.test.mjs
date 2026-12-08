@@ -95,6 +95,7 @@ test('accountEnv isolates HOME and forces file token storage; live is untouched'
   assert.equal(env.SSH_CLIENT, '127.0.0.1 1 1');
   assert.equal(env.SSH_TTY, 'agy-crew-account');
   assert.equal(env.PATH, 'p');
+  assert.equal(env.AGY_CREW_HOME, path.resolve(process.env.AGY_CREW_HOME), 'an agy-crew run inside finds this pool, not one under the account HOME');
   if (process.platform === 'win32') assert.equal(env.USERPROFILE, '/pool/a/home');
   assert.equal(base.HOME, '/real');
   assert.equal(accountEnv(null, base), base);

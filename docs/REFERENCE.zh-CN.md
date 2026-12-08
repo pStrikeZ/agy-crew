@@ -401,7 +401,7 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
 | 变量 | 作用 |
 | --- | --- |
 | `AGY_CREW_ACCOUNT` | `--account` 的默认值（`auto`、`live` 或账号名） |
-| `AGY_CREW_HOME` | 移动全局目录 `~/.agy-crew/`，其中包括账号池及各账号 |
+| `AGY_CREW_HOME` | 移动全局目录 `~/.agy-crew/`，其中包括账号池及各账号。用账号池账号运行的每个 agy（后台任务、`start`、额度刷新）都会被设上当前使用的目录，因为它的 HOME 是账号自己的或共享的 home：由它再调用的 agy-crew（例如 `start` 会话里的 skill）也能找到同一个账号池 |
 | `AGY_CREW_USAGE_TIMEOUT_MS` | `accounts quota --refresh` 等待每次 `agy -p /usage` 的毫秒数（默认 20000） |
 | `AGY_CREW_STATUSLINE` | 设为 `0` 时，`start` 启动的会话不接转发入口，也就不收集额度 |
 | `AGY_CREW_QUOTA_AFTER_JOB` | 设为 `0` 时，走账号池完成的运行不再刷新所用账号的额度 |

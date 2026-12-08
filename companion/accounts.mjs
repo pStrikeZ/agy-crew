@@ -703,7 +703,7 @@ export function statusLineLaunch(home, agyArgs, account, env = process.env) {
     stack_with_default: hasNext ? next.stack_with_default ?? false : true };
   const rest = given ? [...agyArgs.slice(0, given.index), ...agyArgs.slice(given.index + given.count)] : agyArgs;
   return { args: ['--settings', JSON.stringify({ ...overlay, statusLine: tap }), ...rest],
-    env: { AGY_CREW_STATUSLINE_ACCOUNT: account, AGY_CREW_STATUSLINE_POOL: poolPaths().root, ...(hasNext ? { AGY_CREW_STATUSLINE_NEXT: JSON.stringify(next) } : {}) } };
+    env: { AGY_CREW_STATUSLINE_ACCOUNT: account, ...(hasNext ? { AGY_CREW_STATUSLINE_NEXT: JSON.stringify(next) } : {}) } };
 }
 
 /** agy with the terminal attached, in the current directory; release() runs
