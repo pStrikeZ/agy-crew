@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { PRODUCT } from './identity.mjs';
 import { accountEnv } from './pool/env.mjs';
 import { accountDir, accountHome, accountSettingsPath, beginSharedFiles, loadPool, poolExists, poolPaths, settleShared,
@@ -644,13 +645,70 @@ async function startShared(wanted, family, agyArgs, deps, homeFlag = null) {
     ? `${PRODUCT}: joining the running shared session, which uses ${who}\n`
     : `${PRODUCT}: ${real ? `real home (${home})` : 'shared home'}, credential from ${who}\n`);
   if (cooling) process.stderr.write(`${PRODUCT}: note: account ${name} has no ${cooling.family} quota until ${cooling.retry_at}\n`);
-  return runInteractive(home, agyArgs, deps,
-    () => updatePool((pool) => { pool.leases = pool.leases.filter((l) => l.id !== hold.id); settleShared(pool); }));
+  const launch = statusLineLaunch(home, agyArgs, name);
+  return runInteractive(home, launch.args, deps,
+    () => updatePool((pool) => { pool.leases = pool.leases.filter((l) => l.id !== hold.id); settleShared(pool); }), launch.env);
+}
+
+const STATUSLINE_TAP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'statusline.mjs');
+
+/** One word of a status-line command line, quoted for the shell agy runs it in. */
+function shellWord(word) {
+  if (process.platform === 'win32') return /\s/.test(word) ? `"${word}"` : word;
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The value of agy's own --settings in `args`: { index, count, value } or null. */
+function settingsArg(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--settings') return { index: i, count: 2, value: args[i + 1] ?? '' };
+    if (args[i].startsWith('--settings=')) return { index: i, count: 1, value: args[i].slice('--settings='.length) };
+  }
+  return null;
+}
+
+/** agy's `--settings` takes a JSON object inline or a file holding one. */
+function readSettingsValue(value) {
+  const text = value.trim().startsWith('{') ? value : fs.readFileSync(value, 'utf8');
+  const parsed = JSON.parse(text);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+  return parsed;
+}
+
+/** How `start` puts its status line in front of the user's: agy arguments
+ *  and environment for the session. The user's statusLine (from their own
+ *  --settings after --, else the session HOME's settings.json) moves into
+ *  AGY_CREW_STATUSLINE_NEXT and companion/statusline.mjs takes its place
+ *  through --settings, which agy layers over settings.json for this session
+ *  only: no settings file is written, so any status line tool keeps working
+ *  and installs or updates as usual. With none, agy's built-in line is
+ *  stacked under the tap, which prints nothing. Left alone when the user's
+ *  status line is not a command, when their --settings cannot be read, or
+ *  with AGY_CREW_STATUSLINE=0. */
+export function statusLineLaunch(home, agyArgs, account, env = process.env) {
+  const untouched = { args: agyArgs, env: {} };
+  if (env.AGY_CREW_STATUSLINE === '0') return untouched;
+  const given = settingsArg(agyArgs);
+  let overlay = {};
+  if (given) {
+    try { overlay = readSettingsValue(given.value); } catch { return untouched; }
+  }
+  let file = {};
+  try { file = JSON.parse(fs.readFileSync(accountSettingsPath(home), 'utf8')) || {}; } catch { /* no settings yet */ }
+  const next = 'statusLine' in overlay ? overlay.statusLine : file.statusLine;
+  const hasNext = !!next && typeof next.command === 'string' && next.command.trim() !== '';
+  if (next && next.type && next.type !== 'command') return untouched;
+  const tap = { ...(hasNext ? next : {}), type: 'command',
+    command: `${shellWord(process.execPath)} ${shellWord(STATUSLINE_TAP)}`,
+    stack_with_default: hasNext ? next.stack_with_default ?? false : true };
+  const rest = given ? [...agyArgs.slice(0, given.index), ...agyArgs.slice(given.index + given.count)] : agyArgs;
+  return { args: ['--settings', JSON.stringify({ ...overlay, statusLine: tap }), ...rest],
+    env: { AGY_CREW_STATUSLINE_ACCOUNT: account, AGY_CREW_STATUSLINE_POOL: poolPaths().root, ...(hasNext ? { AGY_CREW_STATUSLINE_NEXT: JSON.stringify(next) } : {}) } };
 }
 
 /** agy with the terminal attached, in the current directory; release() runs
  *  when it exits. Resolves to agy's exit code. */
-async function runInteractive(home, agyArgs, { agyCommand }, release) {
+async function runInteractive(home, agyArgs, { agyCommand }, release, extraEnv = {}) {
   // agy owns the terminal: Ctrl+C reaches it through the process group, so this
   // process only waits; other signals are passed on.
   const ignore = () => {};
@@ -660,7 +718,7 @@ async function runInteractive(home, agyArgs, { agyCommand }, release) {
   for (const s of ['SIGTERM', 'SIGHUP']) process.on(s, forward);
   try {
     const agy = agyCommand(agyArgs);
-    child = spawn(agy.cmd, agy.args, { cwd: process.cwd(), env: accountEnv(home), stdio: 'inherit', windowsHide: true });
+    child = spawn(agy.cmd, agy.args, { cwd: process.cwd(), env: { ...accountEnv(home), ...extraEnv }, stdio: 'inherit', windowsHide: true });
     return await new Promise((resolve, reject) => {
       child.on('error', (error) => reject(new PoolError(`failed to launch agy: ${error.message}`)));
       child.on('exit', (code, signal) => resolve(code ?? (signal ? 128 + (os.constants.signals[signal] || 0) : 1)));
@@ -762,7 +820,7 @@ export async function refreshAfterJob(name, since, deps) {
   if (!account || account.disabled || account.auth_error_at) return;
   const fresh = (p) => {
     const snap = p.quota?.[name];
-    return !!snap && !snap.error && Date.parse(snap.refreshed_at) >= Date.parse(since);
+    return !!snap && !snap.error && snap.source !== 'statusline' && Date.parse(snap.refreshed_at) >= Date.parse(since);
   };
   if (fresh(pool)) return;
   await refreshQuotas([name], { ...deps, skipIf: () => fresh(loadPool()) }, {}, { explicit: true });

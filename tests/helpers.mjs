@@ -23,6 +23,9 @@ process.env.AGY_CREW_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-crew-test
 // A pooled run that goes through asks agy for the account's quota in a detached
 // process; suites that do not test that must not race it. Tests turn it back on.
 process.env.AGY_CREW_QUOTA_AFTER_JOB = '0';
+// `start` puts its status-line tap in front of agy's arguments; suites that
+// check those arguments verbatim run without it. Tests turn it back on.
+process.env.AGY_CREW_STATUSLINE = '0';
 export const COMPANION = path.join(HERE, '..', 'companion', 'agy-companion.mjs');
 export const FAKE_AGY = path.join(HERE, 'fake-agy.mjs');
 

@@ -185,7 +185,7 @@ function poolCooldowns(pool) {
   }
 }
 
-export function updatePool(change) {
+export function updatePool(change, { waitMs } = {}) {
   const { root, lock } = poolPaths();
   fs.mkdirSync(root, { recursive: true });
   return withStateLock(lock, () => {
@@ -193,5 +193,5 @@ export function updatePool(change) {
     const value = change(pool);
     savePool(pool);
     return value;
-  });
+  }, waitMs === undefined ? {} : { waitMs });
 }

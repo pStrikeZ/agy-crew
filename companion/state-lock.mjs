@@ -33,7 +33,9 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
 
 // Publish a nonempty directory atomically. Reapers remove only the unique
 // marker they inspected, then rmdir (never recursively delete a successor).
-export function withStateLock(lock, change) {
+/** waitMs bounds the wait for a busy lock (default 10 s); past it this throws
+ *  with code ELOCKBUSY. */
+export function withStateLock(lock, change, { waitMs = 10000 } = {}) {
   const owner = `owner-${process.pid}-${randomUUID()}`;
   const candidate = `${lock}.${owner}`;
   fs.mkdirSync(candidate);
@@ -67,9 +69,9 @@ export function withStateLock(lock, change) {
           } catch (error) { if (!['ENOENT', 'ENOTEMPTY', 'EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error; }
         }
       }
-      if (Date.now() - start > 10000) {
+      if (Date.now() - start > waitMs) {
         const detail = lastError?.code ? ` (last error: ${lastError.code})` : '';
-        throw new Error(`Timed out acquiring job state lock${detail}: ${lock}. If no companion process is running, inspect and remove the stale lock.`);
+        throw Object.assign(new Error(`Timed out acquiring job state lock${detail}: ${lock}. If no companion process is running, inspect and remove the stale lock.`), { code: 'ELOCKBUSY' });
       }
       pause();
     }

@@ -26,7 +26,7 @@
  *                            with FAKE_AGY_STDERR on stderr — simulates agy
  *                            being killed by a harness sandbox pre-JSON
  *   FAKE_AGY_ENV_FILE        append JSON {HOME, USERPROFILE, SSH_CONNECTION,
- *                            account_email} per invocation (email from the
+ *                            account_email, statusline: AGY_CREW_STATUSLINE_*} per invocation (email from the
  *                            token under $HOME) — pool isolation checks
  *   FAKE_AGY_LOGIN_EMAIL     login simulation (argv has --log-file, no -p):
  *                            write the file-token marker to the log and a token
@@ -91,6 +91,7 @@ if (process.env.FAKE_AGY_ENV_FILE && !argv.includes('--version')) {
     fs.appendFileSync(process.env.FAKE_AGY_ENV_FILE, JSON.stringify({
       HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, SSH_CONNECTION: process.env.SSH_CONNECTION,
       account_email: tokenEmail(),
+      statusline: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('AGY_CREW_STATUSLINE_'))),
     }) + '\n');
   } catch { /* recording is best-effort */ }
 }
