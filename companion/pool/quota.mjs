@@ -182,27 +182,31 @@ function runUsage(name, agyCommand, signal) {
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 const USAGE_LOCK_POLL_MS = 200;
+/** A lock this old outlived any /usage (each is killed at its timeout): its
+ *  pid can only have been reused by another process. */
+const USAGE_LOCK_STALE_MS = 5 * 60_000;
 
-/** Only one `agy /usage` runs on this machine at a time, whoever starts it (a
+/** Only one `agy -p /usage` runs on this machine at a time, whoever starts it (a
  *  `quota --refresh`, or the refresh after a job): parallel requests for
  *  several Google accounts from one machine look like abuse. The lock is a
- *  file holding its owner's pid; a dead owner's lock is taken over. Waits for
- *  at most `waitMs`; resolves to a release function, or null on timeout. */
-export async function acquireUsageLock({ waitMs = usageTimeoutMs() * 4, signal } = {}) {
+ *  file holding its owner's pid, taken per account, so a holder keeps it for
+ *  one /usage at most. A waiter waits for it to be released; a dead owner's
+ *  lock, or one older than any /usage could take, is taken over. Resolves to a
+ *  release function, or null when `signal` aborts the wait. */
+export async function acquireUsageLock({ signal } = {}) {
   const file = path.join(poolPaths().root, 'quota-usage.lock');
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const deadline = Date.now() + waitMs;
   for (;;) {
+    if (signal?.aborted) return null;
     try {
       fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
       return () => { try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file, { force: true }); } catch { /* gone */ } };
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
-    let owner = NaN;
-    try { owner = Number(fs.readFileSync(file, 'utf8')); } catch { continue; }
-    if (!(owner > 0) || !alive(owner)) { try { fs.rmSync(file, { force: true }); } catch { /* raced */ } continue; }
-    if (Date.now() >= deadline || signal?.aborted) return null;
+    let owner = NaN, age = 0;
+    try { owner = Number(fs.readFileSync(file, 'utf8')); age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }
+    if (!(owner > 0) || !alive(owner) || age > USAGE_LOCK_STALE_MS) { try { fs.rmSync(file, { force: true }); } catch { /* raced */ } continue; }
     await new Promise((resolve) => setTimeout(resolve, USAGE_LOCK_POLL_MS));
   }
 }
@@ -279,13 +283,7 @@ export async function refreshQuotas(names, deps, progress = {}, { signal, explic
     if (onLoan.has(name)) { progress.skip?.(name, 'credential on loan to a running job'); continue; }
     progress.stage?.(name, 'start');
     const release = await acquireUsageLock({ signal });
-    if (!release) {
-      if (signal?.aborted) { aborted = true; notReached.push(...askable(names.slice(i))); break; }
-      notReached.push(...askable(names.slice(i)));
-      tripped = { at: i, total: names.length, left: notReached.length, kind: 'busy', streak: 0 };
-      progress.trip?.(tripped);
-      break;
-    }
+    if (!release) { aborted = true; notReached.push(...askable(names.slice(i))); break; }
     if (deps.skipIf?.(name)) { release(); progress.skip?.(name, 'refreshed meanwhile'); continue; }
     let result;
     try {

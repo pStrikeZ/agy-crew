@@ -171,9 +171,6 @@ export function failureReason(snapshot, name) {
 /** The note for a run that stopped early: `trip` is what refreshQuotas reported. */
 export function renderTripNote(trip, color = false) {
   if (!trip) return [];
-  if (trip.kind === 'busy') {
-    return paint([[['', '']], [['✗ ', 'r'], [`another quota refresh kept agy busy · stopped at ${trip.at}/${trip.total} · ${trip.left} left on cache`, 'dim']]], color);
-  }
   const what = trip.kind === 'timeout' ? 'timeouts' : 'failures';
   return paint([[['', '']], [['✗ ', 'r'], [`${trip.streak} ${what} in a row · stopped at ${trip.at}/${trip.total} · ${trip.left} left on cache`, 'dim']]], color);
 }

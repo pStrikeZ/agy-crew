@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { agyCalls, run, sandbox } from './helpers.mjs';
-import { globalHomeOf, readPool, seedPool } from './pool-helpers.mjs';
+import { globalHomeOf, readPool, runAsync, seedPool } from './pool-helpers.mjs';
 
 const twoAccounts = (sb, mutate) => seedPool(sb, [{ name: 'a', email: 'a@x' }, { name: 'b', email: 'b@x' }], mutate);
 const usageCalls = (sb) => agyCalls(sb).filter((argv) => argv[argv.indexOf('-p') + 1] === '/usage');
@@ -87,22 +87,36 @@ test('the refresh after a job is skipped when a newer one already has data', () 
   assert.equal(readPool(sb).quota.a.pools.gemini.short.remaining, 0.25);
 });
 
-test('only one /usage runs at a time: a refresh behind a live lock gives up and leaves its accounts pending', () => {
+test('only one /usage runs at a time: a refresh behind a live lock waits for its release', async () => {
   const sb = sandbox('usage-lock');
   twoAccounts(sb);
   fs.mkdirSync(globalHomeOf(sb), { recursive: true });
   const lock = path.join(globalHomeOf(sb), 'quota-usage.lock');
   fs.writeFileSync(lock, String(process.pid));
-  const r = run(sb, ['accounts', 'quota', '--refresh'], { AGY_CREW_USAGE_TIMEOUT_MS: '200' });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /another quota refresh kept agy busy · stopped at 0\/2 · 2 left on cache/);
-  assert.equal(usageCalls(sb).length, 0);
-  assert.deepEqual(readPool(sb).quota_run.pending, ['a', 'b']);
+  const refresh = runAsync(sb, ['accounts', 'quota', '--refresh']);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  assert.equal(usageCalls(sb).length, 0, 'nothing runs while the lock is held');
   assert.equal(fs.readFileSync(lock, 'utf8'), String(process.pid), 'a live owner\'s lock is left alone');
-
-  fs.writeFileSync(lock, '999999999');
-  const after = run(sb, ['accounts', 'quota', '--refresh']);
-  assert.equal(after.code, 0, after.stderr);
-  assert.equal(usageCalls(sb).length, 2, 'a dead owner\'s lock is taken over');
+  fs.rmSync(lock);
+  const r = await refresh;
+  assert.equal(r.code, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /✗/);
+  assert.equal(usageCalls(sb).length, 2);
+  assert.deepEqual(readPool(sb).quota_run.pending, []);
   assert.equal(fs.existsSync(lock), false, 'released after the run');
+});
+
+test('a dead owner\'s usage lock, or one too old for any /usage, is taken over', () => {
+  const sb = sandbox('usage-lock-stale');
+  twoAccounts(sb);
+  fs.mkdirSync(globalHomeOf(sb), { recursive: true });
+  const lock = path.join(globalHomeOf(sb), 'quota-usage.lock');
+  fs.writeFileSync(lock, '999999999');
+  assert.equal(run(sb, ['accounts', 'quota', '--refresh', 'a']).code, 0);
+  assert.equal(usageCalls(sb).length, 1);
+  fs.writeFileSync(lock, String(process.pid));
+  const old = new Date(Date.now() - 6 * 60_000);
+  fs.utimesSync(lock, old, old);
+  assert.equal(run(sb, ['accounts', 'quota', '--refresh', 'b']).code, 0);
+  assert.equal(usageCalls(sb).length, 2);
 });
