@@ -391,8 +391,11 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
 
 **账号池自己获得的额度信息。** 除了 `accounts quota --refresh`，还有两处会更新快照：
 
-- 额度错误会被记下来。`Individual quota reached` 不说明是哪个窗口，所以按重置时间判断：五小时以内算 5 小时窗口，更远的算周窗口。该窗口在凭据出错的那个账号的快照里记为 `{ remaining: 0, reset_at, observed_at, source: "quota_exhausted" }`（上次刷新失败时也写进它的 `last_good`）；另一个窗口保留原读数，`refreshed_at` 不变。没有 `Resets in` 的错误只记冷却。
-- 走账号池且成功完成的运行，会在一个脱离的后台进程里，为发出请求的那份凭据所属账号跑一次 `agy -p /usage`：借用凭据时就是出借方，因为借用方本身已经用光。运行不会等它。账号已禁用、需要重新登录，或者运行结束后已有一次刷新拿到了数据时跳过。`AGY_CREW_QUOTA_AFTER_JOB=0` 可关闭。`/usage` 不开启对话轮次，不消耗额度。
+- 额度错误会被记下来，无论是运行时撞上的，还是通过 `accounts cooldown record` 上报的。`Individual quota reached` 不说明是哪个窗口，所以按重置时间判断：五小时以内算 5 小时窗口，更远的算周窗口。该窗口在凭据出错的那个账号的快照里记为 `{ remaining: 0, reset_at, observed_at, source: "quota_exhausted" }`（上次刷新失败时也写进它的 `last_good`）；另一个窗口保留原读数，`refreshed_at` 不变。没有 `Resets in` 的错误只记冷却。
+- 走账号池且成功完成的运行，会在一个脱离的后台进程里，为发出请求的那份凭据所属账号跑一次 `agy -p /usage`：借用凭据时就是出借方，因为借用方本身已经用光。运行不会等它。账号已禁用、需要重新登录，或者运行结束后已有一次刷新拿到了数据时跳过。`/usage` 不开启对话轮次，不消耗额度。
+- agy-crew 之外的进程持有的 hold（`accounts hold`）结束时也会这样刷新，无论是 `release`，还是持有进程已退出、被下一次加锁更新回收：借号 hold 刷新出借方，普通 hold 刷新被持有的账号。hold 期间该账号记录了额度冷却时不刷新，因为 `/usage` 可能会清掉一条由它看不到的限制引起的冷却；冷却和清空的窗口保持不变。`start` 会话的 hold 和后台任务的租约不走这条刷新。
+
+`AGY_CREW_QUOTA_AFTER_USE=0` 可关闭运行和 hold 结束后的刷新。
 
 凭据正借给运行中任务的账号会被跳过（表格里显示 `~ <name>  in use`），并保留上一次的快照：此时它的令牌文件里是出借方的凭据，查询会把出借方的配额记到借用方名下。
 
@@ -404,7 +407,7 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
 | `AGY_CREW_HOME` | 移动全局目录 `~/.agy-crew/`，其中包括账号池及各账号。用账号池账号运行的每个 agy（后台任务、`start`、额度刷新）都会被设上当前使用的目录，因为它的 HOME 是账号自己的或共享的 home：由它再调用的 agy-crew（例如 `start` 会话里的 skill）也能找到同一个账号池 |
 | `AGY_CREW_USAGE_TIMEOUT_MS` | `accounts quota --refresh` 等待每次 `agy -p /usage` 的毫秒数（默认 20000） |
 | `AGY_CREW_STATUSLINE` | 设为 `0` 时，`start` 启动的会话不接转发入口，也就不收集额度 |
-| `AGY_CREW_QUOTA_AFTER_JOB` | 设为 `0` 时，走账号池完成的运行不再刷新所用账号的额度 |
+| `AGY_CREW_QUOTA_AFTER_USE` | 设为 `0` 时，走账号池完成的运行和结束的 hold 不再刷新所用账号的额度 |
 | `AGY_CREW_NO_UPDATE_CHECK` | 设为 `1` 可关闭交互式 `start` / 全屏 `inspect` 的每日 npm 更新检查 |
 
 ### 状态目录

@@ -16,6 +16,8 @@ import { accountEnv } from './pool/env.mjs';
 import { accountDir, accountHome, accountSettingsPath, beginSharedFiles, loadPool, poolExists, poolPaths, settleShared,
   realHome, sharedHome, START_HOMES, startHomeMode, tokenPath, updatePool, validateAccountName, PoolError } from './pool/state.mjs';
 import { accountInLoan, beginLoan, endLoan } from './pool/loans.mjs';
+import { cooledSince, holdUse, refreshQuotaLater } from './pool/after-use.mjs';
+import { recordExhaustedWindow } from './pool/lease.mjs';
 import { activeCooldown, chooseLender, DEFAULT_PARALLEL, exhaustedSnapshot, findAccount, holdOn, leasesOn, parallelOf } from './pool/select.mjs';
 import { cooldownKey, modelFamily } from './pool/results.mjs';
 import { readToken } from './pool/token.mjs';
@@ -396,6 +398,7 @@ function cmdCooldownRecord(opts) {
     if (retryAt <= Date.now() || (current && Date.parse(current.retry_at) >= retryAt)) return current || null;
     pool.cooldowns[key] = { retry_at: new Date(retryAt).toISOString(), reason: 'quota_exhausted',
       recorded_at: new Date().toISOString(), job_id: null, message: '' };
+    recordExhaustedWindow(pool, name, opts.family, retryAt - Date.parse(pool.cooldowns[key].recorded_at), pool.cooldowns[key]);
     return pool.cooldowns[key];
   });
   if (opts.json) return printJson({ cooldown });
@@ -466,12 +469,16 @@ function cmdHold(opts) {
   if (action === 'release') {
     const id = opts._[2];
     if (!id) throw new PoolError(HOLD_USAGE);
-    const released = updatePool((pool) => {
-      if (pool.loans.some((l) => l.id === id && l.hold)) { endLoan(pool, id); return true; }
-      const before = pool.leases.length;
-      pool.leases = pool.leases.filter((l) => !(l.id === id && l.role === 'hold'));
-      return pool.leases.length < before;
+    const ended = new Date().toISOString();
+    const { released, use } = updatePool((pool) => {
+      const entry = pool.loans.find((l) => l.id === id && l.hold) || pool.leases.find((l) => l.id === id && l.role === 'hold');
+      if (!entry) return { released: false };
+      const used = holdUse(entry);
+      if (entry.lender) endLoan(pool, id);
+      else pool.leases = pool.leases.filter((l) => !(l.id === id && l.role === 'hold'));
+      return { released: true, use: used && !cooledSince(pool, used.name, used.started_at) ? used : null };
     });
+    if (use) refreshQuotaLater(use.name, ended);
     return opts.json ? printJson({ released }) : out(released ? `Released hold ${id}.` : `No hold ${id}.`);
   }
   throw new PoolError(HOLD_USAGE);
@@ -809,12 +816,12 @@ async function cmdQuota(opts, deps) {
   out(lines.join('\n'));
 }
 
-/** `_quota-after-job <name> <since>` (internal, detached): one `/usage` for
- *  the account whose credential a finished job used, so the pool learns what
- *  the job cost. Skipped when the account is gone, disabled or signed out, or
+/** `_quota-after-use <name> <since>` (internal, detached): one `/usage` for
+ *  the account whose credential a finished job or an ended hold used, so the
+ *  pool learns what that use cost. Skipped when the account is gone, disabled or signed out, or
  *  a refresh since the job ended already has data. Waits its turn behind any
  *  other refresh; never prints. */
-export async function refreshAfterJob(name, since, deps) {
+export async function refreshAfterUse(name, since, deps) {
   const pool = poolExists() ? loadPool() : null;
   const account = pool && findAccount(pool, name);
   if (!account || account.disabled || account.auth_error_at) return;

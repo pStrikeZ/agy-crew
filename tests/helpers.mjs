@@ -22,7 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 process.env.AGY_CREW_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-crew-test-global-'));
 // A pooled run that goes through asks agy for the account's quota in a detached
 // process; suites that do not test that must not race it. Tests turn it back on.
-process.env.AGY_CREW_QUOTA_AFTER_JOB = '0';
+process.env.AGY_CREW_QUOTA_AFTER_USE = '0';
 // `start` puts its status-line tap in front of agy's arguments; suites that
 // check those arguments verbatim run without it. Tests turn it back on.
 process.env.AGY_CREW_STATUSLINE = '0';

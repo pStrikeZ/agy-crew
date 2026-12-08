@@ -114,7 +114,8 @@ import { loadWorktreeJobs } from './worktrees.mjs';
 import { cmdCompletion, cmdComplete } from './completion.mjs';
 import { atomicJSON, runStreaming, processIdentity } from './stream-worker.mjs';
 import { withStateLock, replaceFile, readTextRetry } from './state-lock.mjs';
-import { cmdAccounts, cmdStart, poolSettingsFiles, refreshAfterJob } from './accounts.mjs';
+import { cmdAccounts, cmdStart, poolSettingsFiles, refreshAfterUse } from './accounts.mjs';
+import { refreshQuotaLater } from './pool/after-use.mjs';
 import { cmdOmp } from './omp.mjs';
 import { maybeNotifyUpdate, isInteractiveUpdateCheck } from './update-check.mjs';
 import { acquireRun, boundAccount, preflight, recordCooldown, recordModelMiss, markAuthError } from './pool/lease.mjs';
@@ -1226,20 +1227,6 @@ function accountTelemetry(held, resolved) {
   return ` account=${held.account}${held.lender ? ` credential=${held.lender}` : ''}`;
 }
 
-/** After a run that went through, ask agy once, in a detached process, what
- *  quota the account whose credential made the request has left (with a
- *  borrowed credential that is the lender: the borrower is the one that ran
- *  out). The run never waits for it. AGY_CREW_QUOTA_AFTER_JOB=0 turns it off. */
-function refreshQuotaLater(name) {
-  if (process.env.AGY_CREW_QUOTA_AFTER_JOB === '0') return;
-  try {
-    const child = spawn(process.execPath, [SELF, '_quota-after-job', name, new Date().toISOString()],
-      { cwd: os.homedir(), detached: true, windowsHide: true, stdio: 'ignore' });
-    child.on('error', () => {});
-    child.unref();
-  } catch { /* the next refresh catches up */ }
-}
-
 /** Re-raise an agy failure that runAgy deferred so the pool could look at it. */
 function rethrow(error) {
   if (error.deferredDie) {
@@ -1336,6 +1323,7 @@ async function runWithPool(resolved, invoke, opts, execution, untouched = () => 
     const { result, error, failure } = attempt;
     if (!failure || held.account === 'live') {
       if (error) rethrow(error);
+      // The credential that made the request: on a loan the lender, since the borrower ran out.
       if (held.pooled && held.account !== 'live') refreshQuotaLater(held.lender || held.account);
       return { result, held };
     }
@@ -2402,7 +2390,7 @@ async function main() {
       .then((code) => { process.exitCode = code; });
   }
   if (cmd === '__complete') return cmdComplete(rest);   // raw words, not flags
-  if (cmd === '_quota-after-job') return refreshAfterJob(rest[0], rest[1], { agyCommand });
+  if (cmd === '_quota-after-use') return refreshAfterUse(rest[0], rest[1], { agyCommand });
   const opts = parseFlags(rest, { taskCommand: MODES.includes(cmd) || cmd === 'continue' });
 
   if (MODES.includes(cmd)) return cmdRun(cmd, opts);

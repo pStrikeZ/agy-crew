@@ -5,6 +5,7 @@ import { PRODUCT, globalHome } from '../identity.mjs';
 import { withStateLock, replaceFile } from '../state-lock.mjs';
 import { readToken } from './token.mjs';
 import { cooldownKey } from './results.mjs';
+import { cooledSince, holdUse, refreshQuotaLater } from './after-use.mjs';
 
 export const POOL_SCHEMA = 1;
 export const RESERVED_NAMES = ['live', 'auto'];
@@ -156,19 +157,25 @@ export function liveView(pool) {
   return pool;
 }
 
-export function reap(pool, now = Date.now()) {
+export function reap(pool, now = Date.now(), ended = []) {
+  // A process outside agy-crew that dies holding an account has used it all the same.
+  for (const lease of pool.leases) if (!alive(lease.pid)) { const use = holdUse(lease); if (use) ended.push(use); }
   pool.leases = pool.leases.filter((l) => alive(l.pid));
   const keep = [];
   for (const loan of pool.loans) {
     if (alive(loan.pid)) { keep.push(loan); continue; }
     try { restoreLoanFiles(loan); } catch { keep.push(loan); continue; } // retry on the next update
     pool.leases = pool.leases.filter((l) => l.loan_id !== loan.id);
+    const use = holdUse(loan);
+    if (use) ended.push(use);
   }
   pool.loans = keep;
   try { settleShared(pool); } catch { /* retry on the next update */ }
   for (const [key, c] of Object.entries(pool.cooldowns)) if (Date.parse(c.retry_at) <= now) delete pool.cooldowns[key];
   for (const [key, m] of Object.entries(pool.model_misses)) if (!(now - Date.parse(m.recorded_at) < MODEL_MISS_TTL_MS)) delete pool.model_misses[key];
   poolCooldowns(pool);
+  // Decided after expired cooldowns are gone: only one still in force keeps the account from a refresh.
+  ended.splice(0, ended.length, ...ended.filter((u) => !cooledSince(pool, u.name, u.started_at)));
   return pool;
 }
 
@@ -188,10 +195,15 @@ function poolCooldowns(pool) {
 export function updatePool(change, { waitMs } = {}) {
   const { root, lock } = poolPaths();
   fs.mkdirSync(root, { recursive: true });
-  return withStateLock(lock, () => {
-    const pool = reap(loadPool());
+  const ended = [];
+  const value = withStateLock(lock, () => {
+    const pool = reap(loadPool(), Date.now(), ended);
     const value = change(pool);
     savePool(pool);
     return value;
   }, waitMs === undefined ? {} : { waitMs });
+  // Holds whose process died: refresh what they used, once the lock is free.
+  const at = new Date().toISOString();
+  for (const name of new Set(ended.map((u) => u.name))) refreshQuotaLater(name, at);
+  return value;
 }

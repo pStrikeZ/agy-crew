@@ -101,11 +101,11 @@ export function recordCooldown(name, family, text, jobId, kind = 'quota_exhauste
 }
 
 /** A quota failure is a quota reading too: the window it names is empty until
- *  the reported reset. It goes into the account's snapshot (and the last good
+ *  the reported reset (also for one reported by `accounts cooldown record`). It goes into the account's snapshot (and the last good
  *  data a failed refresh keeps showing), so the quota table and account
  *  ranking agree with the cooldown without asking agy. The other window keeps
  *  its last reading. Only a failure that said when it resets is recorded. */
-function recordExhaustedWindow(pool, name, family, resetsIn, cooldown) {
+export function recordExhaustedWindow(pool, name, family, resetsIn, cooldown) {
   if (!pool.accounts.some((a) => a.name === name)) return;
   const window = { remaining: 0, reset_at: cooldown.retry_at, observed_at: cooldown.recorded_at, source: 'quota_exhausted' };
   const group = quotaPool(family);
