@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { run, sandbox } from './helpers.mjs';
 import { FAMILY, seedPool } from './pool-helpers.mjs';
-import { formatDuration, formatRelative, formatClock, formatWindow, formatShort, formatLast, orderedPools, renderTable, renderQuotaTable, renderTripNote, renderCooldowns } from '../companion/pool/format.mjs';
+import { formatDuration, formatRelative, formatClock, formatWindow, formatShort, formatLast, orderedPools, renderTable, renderQuotaTable, renderTripNote, renderCooldowns, stateTone } from '../companion/pool/format.mjs';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -40,6 +40,18 @@ test('tables pad by content, never leave trailing spaces, and message rows do no
   const lines = renderTable(['A', 'BB', 'C'], [['xxxx', 'y', ''], { lead: ['k'], text: 'a long message that spans' }]);
   assert.deepEqual(lines, ['A     BB  C', 'xxxx  y', 'k     a long message that spans']);
   assert.ok(lines.every((l) => l === l.trimEnd()));
+});
+
+test('coloured tables style the text, keep columns aligned in visible width, and match the plain table once stripped', () => {
+  const rows = [['a', 'ready'], ['bbb', 'disabled']];
+  const opts = { cell: (_c, i, row) => (i === 1 ? stateTone(row[1]) : 'b') };
+  const plain = renderTable(['N', 'STATE'], rows, opts);
+  const colored = renderTable(['N', 'STATE'], rows, { ...opts, color: true });
+  assert.deepEqual(colored.map((l) => l.replace(/\x1b\[[0-9;]*m/g, '')), plain);
+  assert.match(colored[1], /\x1b\[1ma\x1b\[0m {4}\x1b\[32mready\x1b\[0m$/);
+  assert.match(colored[2], /\x1b\[2mdisabled\x1b\[0m$/);
+  assert.equal(stateTone('needs login'), 'r');
+  assert.equal(stateTone('busy 2'), 'y');
 });
 
 test('short times have no decimals: minutes, hours, then days', () => {

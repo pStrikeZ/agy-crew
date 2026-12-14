@@ -24,8 +24,16 @@ test('login enrolls an account, lists it, and the staging area is cleaned up', (
   const text = run(sb, ['accounts', 'list']);
   assert.equal(text.code, 0);
   assert.match(text.stdout, /work +work@example\.com +ready/);
-  assert.match(text.stdout, /live +your own agy login, never pooled/);
+  assert.doesNotMatch(text.stdout, /^live /m, 'no live row once the pool has accounts');
   assert.equal(fs.existsSync(path.join(sb.repo, '.agy-crew')), false, 'accounts never touches the repo state dir');
+});
+
+test('an empty pool lists the live row: runs fall back to your own agy login', () => {
+  const sb = sandbox('pool-list-empty');
+  const text = run(sb, ['accounts', 'list']);
+  assert.equal(text.code, 0);
+  assert.match(text.stdout, /No pool accounts/);
+  assert.match(text.stdout, /^live +your own agy login, never pooled/m);
 });
 
 test('login refuses duplicate emails, bad names, and a login that wrote no token', () => {

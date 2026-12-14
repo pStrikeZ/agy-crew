@@ -23,7 +23,7 @@ import { activeCooldown, chooseLender, DEFAULT_PARALLEL, exhaustedSnapshot, find
 import { cooldownKey, modelFamily } from './pool/results.mjs';
 import { readToken } from './pool/token.mjs';
 import { planRefresh, refreshQuotas, usageTimeoutMs } from './pool/quota.mjs';
-import { formatAgo, renderCooldowns, renderQuotaTable, renderTable, renderTripNote } from './pool/format.mjs';
+import { formatAgo, renderCooldowns, renderQuotaTable, renderTable, renderTripNote, stateTone } from './pool/format.mjs';
 import { replaceFile } from './state-lock.mjs';
 
 const out = (text) => process.stdout.write(text + '\n');
@@ -94,12 +94,21 @@ function cmdList(opts) {
   }));
   if (opts.json) return printJson({ accounts: rows, live: { description: 'your own agy login; never pooled' } });
   if (!rows.length) out('No pool accounts. Add one with `accounts login <name>`.');
+  const color = quotaTableOptions().color;
   const table = rows.map((r) => [r.name, r.email || 'unknown', stateLabel(r.state), formatAgo(r.last_used_at, now), String(r.parallel)]);
-  table.push({ lead: ['live'], text: 'your own agy login, never pooled' });
-  const lines = renderTable(['ACCOUNT', 'EMAIL', 'STATE', 'LAST USED', 'PARALLEL'], table);
+  // The live row is only a hint that an empty pool falls back to your own agy login.
+  if (!rows.length) table.push({ lead: ['live'], text: 'your own agy login, never pooled' });
+  // A disabled account is greyed out whole, so the usable ones stand out; otherwise the name is bold,
+  // the state carries the colour and the rest is secondary.
+  const tones = [(state) => (state === 'disabled' ? 'dim' : 'b'), () => 'dim', stateTone, () => 'dim', () => 'dim'];
+  const lines = renderTable(['ACCOUNT', 'EMAIL', 'STATE', 'LAST USED', 'PARALLEL'], table, {
+    color,
+    cell: (c, i, row, n) => (Array.isArray(row) ? (rows[n].state === 'disabled' ? 'dim' : tones[i](stateLabel(rows[n].state))) : 'dim'),
+    text: () => 'dim',
+  });
   if (rows.length) lines.push('', ...renderQuotaTable(quotaEntries(pool, rows.map((r) => ({ name: r.name, snapshot: r.quota }))), now, quotaTableOptions(true, false)));
   const cooling = rows.flatMap((r) => r.cooldowns.filter((c) => Date.parse(c.retry_at) > now).map((c) => ({ name: r.name, ...c })));
-  if (cooling.length) lines.push('', ...renderCooldowns(cooling, now));
+  if (cooling.length) lines.push('', ...renderCooldowns(cooling, now, { color }));
   out(lines.join('\n'));
 }
 
@@ -815,7 +824,7 @@ async function cmdQuota(opts, deps) {
   const lines = renderQuotaTable(quotaEntries(latest, rows.map((r) => ({ name: r.name, snapshot: r.snapshot }))), now, table);
   lines.push(...renderTripNote(tripped, table.color));
   const cooling = rows.flatMap((r) => r.cooldowns.map((c) => ({ name: r.name, ...c })));
-  if (cooling.length) lines.push('', ...renderCooldowns(cooling, now));
+  if (cooling.length) lines.push('', ...renderCooldowns(cooling, now, { color: quotaTableOptions().color }));
   out(lines.join('\n'));
 }
 

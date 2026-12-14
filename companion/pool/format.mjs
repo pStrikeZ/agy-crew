@@ -59,19 +59,34 @@ export function orderedPools(names) {
  * cells, or `{ lead: [cells], text }` for a message that runs on after its
  * leading cells (it does not widen any column beyond its lead cells).
  */
-export function renderTable(headers, rows) {
+export function renderTable(headers, rows, { color = false, header = 'dim', cell = null, text = null } = {}) {
   const widths = headers.map((h) => h.length);
   for (const row of rows) {
     const cells = Array.isArray(row) ? row : row.lead;
     cells.forEach((c, i) => { widths[i] = Math.max(widths[i], String(c).length); });
   }
-  const line = (cells) => cells.map((c, i) => String(c).padEnd(widths[i])).join('  ').trimEnd();
-  const lines = [line(headers)];
-  for (const row of rows) {
-    if (Array.isArray(row)) lines.push(line(row));
-    else lines.push(`${row.lead.map((c, i) => String(c).padEnd(widths[i])).join('  ')}  ${row.text}`.trimEnd());
-  }
+  const paint1 = (tone, value) => (color && tone && value ? `\x1b[${ANSI[tone]}m${value}\x1b[0m` : value);
+  // Style the text, not its padding, so a background-less line still ends without trailing spaces.
+  const line = (cells, tones, last) => cells.map((c, i) => {
+    const raw = String(c);
+    const gap = i === cells.length - 1 && last ? '' : ' '.repeat(widths[i] - raw.length);
+    return paint1(tones[i], raw) + gap;
+  }).join('  ');
+  const lines = [line(headers, headers.map(() => header), true).trimEnd()];
+  rows.forEach((row, n) => {
+    if (Array.isArray(row)) lines.push(line(row, row.map((c, i) => cell?.(String(c), i, row, n)), true).trimEnd());
+    else lines.push(`${line(row.lead, row.lead.map((c, i) => cell?.(String(c), i, row, n)), false)}  ${paint1(text?.(row, n), row.text)}`.trimEnd());
+  });
   return lines;
+}
+
+/** Tone of an account STATE cell. */
+export function stateTone(state) {
+  if (state === 'ready') return 'g';
+  if (state === 'needs login') return 'r';
+  if (state === 'disabled') return 'dim';
+  if (state === 'shared' || state === 'held') return 'c';
+  return 'y'; // busy n, cooling
 }
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 3)}...` : text);
@@ -100,7 +115,7 @@ const CELL = 13;
 const POOL_LABELS = { gemini: 'gemini', other: 'claude' };
 const poolLabel = (name) => POOL_LABELS[name] || String(name).slice(0, 6);
 const FRESH_MS = 10 * 60_000;
-const ANSI = { dim: '2', y: '33', r: '31', g: '32', gd: '2;32' };
+const ANSI = { dim: '2', y: '33', r: '31', g: '32', gd: '2;32', c: '36', b: '1' };
 
 /** One quota window as styled segments, always CELL columns wide: a 5-column line (heavy for what
  *  is left, a half stroke per 10%, light for what is used), the percent and the time to reset.
@@ -249,9 +264,11 @@ export function renderQuotaTable(entries, now, { width = 80, color = false, hint
 }
 
 /** COOLDOWNS lines (header included), or [] when `cooldowns` is empty. Items: { name, family, retry_at }. */
-export function renderCooldowns(cooldowns, now) {
+export function renderCooldowns(cooldowns, now, { color = false } = {}) {
   if (!cooldowns.length) return [];
   const rows = cooldowns.map((c) => [c.name, c.family,
     `until ${formatClock(c.retry_at, now)} (${formatRelative(Date.parse(c.retry_at) - now)})`]);
-  return ['COOLDOWNS', ...renderTable(['', '', ''], rows).slice(1)];
+  const tones = ['b', 'dim', 'y'];
+  return [color ? `\x1b[${ANSI.b}mCOOLDOWNS\x1b[0m` : 'COOLDOWNS',
+    ...renderTable(['', '', ''], rows, { color, cell: (_c, i) => tones[i] }).slice(1)];
 }
