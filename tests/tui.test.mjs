@@ -209,7 +209,7 @@ describe('run loop', () => {
     fs.appendFileSync(jobs[0].events_file, tool(2, 'DONE', { duration_seconds: 1, tool_info: { output: 'hit' } }));
     await new Promise((r) => setTimeout(r, 80));
     assert.match(plain(out.written), /2 implement·bbbb/, 'new running job joins as a tab');
-    assert.match(plain(out.written), /✓ grep/);
+    assert.match(plain(out.written), /⎿ {2}hit/);
 
     } finally { input.emit('data', Buffer.from('q')); }
     await finished;
@@ -241,7 +241,7 @@ describe('run loop', () => {
       fs.writeFileSync(job.events_file, JSON.stringify({ event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state: 'ACTIVE', tool_name: 'grep' } }) + '\n');
       jobs.push(job);
       await new Promise((r) => setTimeout(r, 80));
-      assert.match(plain(out.written), /▶ grep/, 'idle window switched to the new job');
+      assert.match(plain(out.written), /● grep/, 'idle window switched to the new job');
 
       job.status = 'done';
       await new Promise((r) => setTimeout(r, 80));

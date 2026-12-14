@@ -1,6 +1,9 @@
 // Terminal cell widths and ANSI-aware wrapping, shared by the inspect views.
 const SGR = /\x1b\[[0-9;]*m/y;
-export const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+// OSC 8 hyperlink open/close: ESC ] 8 ; params ; URI (BEL | ESC \). It takes no cells.
+const OSC8 = /\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)/y;
+const OSC8_CLOSE = '\x1b]8;;\x07';
+export const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x1b\]8;[^;\x07\x1b]*;[^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 
 /** Terminal cell width of a code point: 2 for East Asian wide and emoji. */
 export function charWidth(cp) {
@@ -19,11 +22,20 @@ export const visibleWidth = (text) => {
 };
 
 /** Hard-wrap one line to `width` cells. Colour set before a break is
- *  re-applied on the next row, so wrapped rows keep their styling. */
+ *  re-applied on the next row, so wrapped rows keep their styling; a hyperlink
+ *  that spans a break is closed on the row and opened again on the next. */
 export function wrapAnsi(line, width) {
   const rows = [];
-  let row = '', w = 0, active = '';
+  let row = '', w = 0, active = '', link = '';
   for (let i = 0; i < line.length;) {
+    OSC8.lastIndex = i;
+    const o = OSC8.exec(line);
+    if (o) {
+      row += o[0];
+      link = o[1] ? o[0] : '';
+      i += o[0].length;
+      continue;
+    }
     SGR.lastIndex = i;
     const m = SGR.exec(line);
     if (m) {
@@ -36,8 +48,8 @@ export function wrapAnsi(line, width) {
     i += ch.length;
     const cw = charWidth(ch.codePointAt(0));
     if (w + cw > width && w > 0) {
-      rows.push(row + (active ? '\x1b[0m' : ''));
-      row = active; w = 0;
+      rows.push(row + (active ? '\x1b[0m' : '') + (link ? OSC8_CLOSE : ''));
+      row = active + link; w = 0;
     }
     row += ch; w += cw;
   }

@@ -4,6 +4,11 @@
 import fs from 'node:fs';
 import { createParser, excerpt } from './observation.mjs';
 import { truncateAnsi, visibleWidth } from './textwidth.mjs';
+import { palette } from './palette.mjs';
+import { createMarkdown } from './markdown.mjs';
+import { commandResult, describeCall, describeResult } from './toolview.mjs';
+
+const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
 
 const oneLine = (value, limit) => {
   const text = typeof value === 'string' ? value : JSON.stringify(value ?? '');
@@ -20,15 +25,33 @@ const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(
 
 /** Turns AGY events into display lines. Pure: no I/O, so it is unit-testable.
  *  accept(event) → string[] of finished lines; stats feeds the footer. */
-export function createRenderer({ color = false } = {}) {
+export function createRenderer({ color = false, markdown = color } = {}) {
   const paint = (code, text) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
+  const muted = (text) => paint(palette('muted'), text);
   const stats = { steps: 0, tools: 0, errors: 0, input_tokens: 0, output_tokens: 0, last_tool: null };
-  const tools = new Map();   // step_index -> tool name, for the DONE line
+  const tools = new Map();   // step_index -> { name, params }, for the DONE lines
   const usageSeen = new Set();
   let partial = '';          // response text not yet ended by a newline
+  let inText = false;        // a response block has started: its first line carries the bullet
+  let afterTool = false;     // the last thing shown was a tool call or result
+  let cwd = null;
+  let lastSteps = null;      // the plan as last shown, so a repeat prints only what changed
 
+  // Model text reads as a bullet block, like a harness: `● first line`, continuation lines indented.
+  const md = markdown ? createMarkdown() : null;   // styled Markdown only where there is colour to carry it
+  const pushText = (lines, raw) => {
+    for (const dirty of raw) {
+      const line = dirty.replace(CONTROL, '');   // model text is untrusted: no escape sequences of its own
+      const shown = md ? md.line(line) : line;
+      if (shown === null) continue;                 // a code fence marker
+      if (shown === '') { lines.push(''); continue; }
+      if (!inText && afterTool) lines.push('');   // a gap between tool output and what the model says next
+      lines.push(`${inText ? '  ' : `${paint('1', '●')} `}${shown}`);
+      inText = true; afterTool = false;
+    }
+  };
   const closeText = (lines) => {
-    if (partial) lines.push(partial);
+    if (partial) pushText(lines, [partial]);
     partial = '';
   };
 
@@ -36,12 +59,13 @@ export function createRenderer({ color = false } = {}) {
     const lines = [];
     if (event.event === 'init') {
       const init = event.init || {};
+      cwd = init.cwd || cwd;
       const bits = [['session', event.conversation_id], ['model', init.model], ['cwd', init.cwd]].filter(([, v]) => v);
-      if (bits.length) lines.push(paint('2', bits.map(([k, v]) => `${k} ${v}`).join('  ')));
+      if (bits.length) lines.push(muted(bits.map(([k, v]) => `${k} ${v}`).join('  ')));
       return lines;
     }
     if (event.event === 'result') {
-      closeText(lines);
+      closeText(lines); inText = false;
       const r = event.result || {};
       lines.push(paint(r.status === 'SUCCESS' ? '32' : '31', `■ result ${r.status || '?'}`));
       return lines;
@@ -60,36 +84,42 @@ export function createRenderer({ color = false } = {}) {
       if (typeof step.text_delta === 'string' && step.text_delta) {
         const parts = (partial + step.text_delta).split('\n');
         partial = parts.pop();
-        lines.push(...parts);
+        pushText(lines, parts);
       }
-      if (step.state === 'DONE') { closeText(lines); stats.steps++; }
+      if (step.state === 'DONE') { closeText(lines); inText = false; md?.reset(); stats.steps++; }
       return lines;
     }
 
-    closeText(lines);
+    closeText(lines); inText = false;
     if (step.step_type !== 'tool') return lines;
+    afterTool = true;
 
     const info = step.tool_info || {};
-    const name = step.tool_name || info.name || tools.get(step.step_index) || 'tool';
+    const known = tools.get(step.step_index);
+    const name = step.tool_name || info.name || known?.name || 'tool';
     if (step.state === 'ACTIVE') {
-      if (!tools.has(step.step_index)) { stats.tools++; stats.steps++; }
-      tools.set(step.step_index, name);
+      if (!known) { stats.tools++; stats.steps++; }
+      if (info.parameters !== undefined || !known) tools.set(step.step_index, { name, params: info.parameters });
       stats.last_tool = name;
-      const args = info.parameters !== undefined ? '  ' + paint('2', oneLine(info.parameters, 160)) : '';
-      lines.push(`${paint('36', '▶')} ${paint('1', name)}${args}`);
+      const { title, arg } = describeCall(name, info.parameters ?? known?.params, cwd);
+      lines.push(`${paint('36', '●')} ${paint('1', title)}${arg ? `${muted('(')}${arg}${muted(')')}` : ''}`);
     } else if (step.state === 'DONE' || /ERROR|FAIL/.test(step.state || '')) {
-      if (!tools.has(step.step_index)) { stats.tools++; stats.steps++; tools.set(step.step_index, name); }
-      const failed = !!(info.error || step.error || /ERROR|FAIL/.test(step.state || ''));
+      if (!known) { stats.tools++; stats.steps++; }
+      const exit = name === 'run_command' ? commandResult(info.output).code : null;   // a non-zero exit is a failure agy reports as DONE
+      const failed = !!(info.error || step.error || /ERROR|FAIL/.test(step.state || '')) || (exit !== null && exit !== 0);
       if (failed) stats.errors++;
-      const took = typeof step.duration_seconds === 'number' ? ` ${step.duration_seconds.toFixed(1)}s` : '';
-      const body = info.error || step.error || info.output;
-      const tail = body !== undefined && body !== '' ? '  ' + paint('2', oneLine(body, 120)) : '';
-      lines.push(`${failed ? paint('31', '✗') : paint('32', '✓')} ${name}${paint('2', took)}${tail}`);
+      const params = info.parameters ?? known?.params;
+      const rows = describeResult(name, info, params, { failed, seconds: step.duration_seconds, error: info.error || step.error, previousSteps: lastSteps });
+      if (name === 'update_steps' && Array.isArray(params?.steps)) lastSteps = params.steps;
+      const tone = { dim: muted, plain: (t) => t, warn: (t) => paint('33', t), err: (t) => paint('31', t), add: (t) => paint('32', t), del: (t) => paint('31', t) };
+      rows.forEach((row, i) => {
+        lines.push(`${i === 0 ? `  ${muted('⎿')}  ` : '     '}${row.mark ? `${tone[row.markTone](row.mark)} ` : ''}${tone[row.tone](row.text)}${row.time ? `  ${muted(row.time)}` : ''}`);
+      });
     }
     return lines;
   };
 
-  return { accept, stats, flush: () => { const lines = []; closeText(lines); return lines; } };
+  return { accept, stats, flush: () => { const lines = []; closeText(lines); inText = false; return lines; } };
 }
 
 /** Colour and icon per job status: [SGR colour, glyph]. */

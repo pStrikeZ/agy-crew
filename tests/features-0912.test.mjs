@@ -168,7 +168,7 @@ test('inspect finds jobs started in another worktree, from the main checkout and
   // Follow it from the main checkout while it runs; the footer names the worktree.
   const view = run(sb, ['inspect', id, '--no-color'], env);
   assert.equal(view.code, 0, view.stderr);
-  assert.match(view.stdout, /▶ grep/);
+  assert.match(view.stdout, /● grep/);
   for (let i = 0; i < 60; i++) {
     const s = run(inWt, ['status', id], env);
     if (s.code !== 2) break;
