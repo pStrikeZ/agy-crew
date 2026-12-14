@@ -3,6 +3,7 @@
 // can run beside `wait` without resetting deadlines. Detaching never cancels.
 import fs from 'node:fs';
 import { createParser, excerpt } from './observation.mjs';
+import { truncateAnsi, visibleWidth } from './textwidth.mjs';
 
 const oneLine = (value, limit) => {
   const text = typeof value === 'string' ? value : JSON.stringify(value ?? '');
@@ -91,18 +92,52 @@ export function createRenderer({ color = false } = {}) {
   return { accept, stats, flush: () => { const lines = []; closeText(lines); return lines; } };
 }
 
-/** One-line footer: status, ids and counters. */
-export function footer({ job, status, stats, now = Date.now(), color = false, currentWorktree = null }) {
-  const paint = (code, text) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
-  const dot = { running: paint('33', '●'), done: paint('32', '●'), error: paint('31', '●'), crashed: paint('31', '●'),
-    canceled: paint('35', '●'), attention: paint('33', '●') }[status] || '●';
+/** Colour and icon per job status: [SGR colour, glyph]. */
+export const STATUS_STYLE = { running: ['33', '●'], done: ['32', '✔'], error: ['31', '✘'], crashed: ['31', '✘'],
+  canceled: ['35', '⊘'], attention: ['33', '!'] };
+
+/** One-line footer: status, ids and counters, laid out like omp's status line: icon plus a few
+ *  characters per field, the job on the left and the counters on the right. With `width` it
+ *  always fits: first the id shortens, then fields drop, least useful first; without it
+ *  (a one-off print) every field stays. The styles reset only their own foreground or
+ *  intensity, so the bar may carry a background of its own. */
+export function footer({ job, status, stats, now = Date.now(), color = false, currentWorktree = null, width = 0, muted = '2' }) {
+  const style = (code, text) => (color && text ? `\x1b[${code}m${text}\x1b[${code === '2' || code === '1' ? '22' : '39'}m` : text);
+  const [tone, glyph] = STATUS_STYLE[status] || ['0', '●'];
   const elapsed = fmtDuration(((job.finished_at ? Date.parse(job.finished_at) : now) - Date.parse(job.started_at)) / 1000);
-  const elsewhere = job.worktree && job.worktree !== currentWorktree ? `[${job.worktree_name || job.worktree}]` : null;
-  const parts = [`${dot} ${status}`, job.id, elsewhere, job.model, job.account, elapsed,
-    `${stats.tools} tools`, stats.errors ? `${stats.errors} errors` : null,
-    `in ${fmtCount(stats.input_tokens)} out ${fmtCount(stats.output_tokens)}`,
-    status === 'running' && stats.last_tool ? `last ${stats.last_tool}` : null];
-  return parts.filter(Boolean).join('  ');
+  const elsewhere = job.worktree && job.worktree !== currentWorktree ? (job.worktree_name || job.worktree) : null;
+  const shortId = `${String(job.id).split('-')[0]}·${String(job.id).split('-').pop().slice(0, 4)}`;
+  // drop: higher goes first when the line is too wide.
+  const fields = [
+    { side: 'l', drop: 0, text: [`${glyph} ${status}`], paint: (t) => style(tone, t) },
+    { side: 'l', drop: 3, text: [String(job.id), shortId], paint: (t) => t },
+    { side: 'l', drop: 5, text: elsewhere && [`⎇ ${elsewhere}`], paint: (t) => style('36', t) },
+    { side: 'l', drop: 6, text: job.model && [`◆ ${job.model}`], paint: (t) => style(muted, t) },
+    { side: 'l', drop: 8, text: job.account && [`@${job.account}`], paint: (t) => style(muted, t) },
+    { side: 'r', drop: 9, text: status === 'running' && stats.last_tool && [`› ${stats.last_tool}`], paint: (t) => style(muted, t) },
+    { side: 'r', drop: 7, text: [`↓${fmtCount(stats.input_tokens)} ↑${fmtCount(stats.output_tokens)}`], paint: (t) => style(muted, t) },
+    { side: 'r', drop: 4, text: [`▶ ${stats.tools}`], paint: (t) => t },
+    { side: 'r', drop: 2, text: stats.errors ? [`✘ ${stats.errors}`] : null, paint: (t) => style('31', t) },
+    { side: 'r', drop: 0, text: [elapsed], paint: (t) => t },
+  ].filter((f) => f.text).map((f) => ({ ...f, variant: 0 }));
+  const sep = style(muted, ' · ');
+  const render = () => {
+    const side = (which) => fields.filter((f) => f.side === which).map((f) => f.paint(f.text[f.variant])).join(sep);
+    const left = side('l'), right = side('r');
+    if (!width) return right ? `${left}  ${right}` : left;
+    const gap = width - visibleWidth(left) - visibleWidth(right);
+    return gap >= 2 ? left + ' '.repeat(gap) + right : null;
+  };
+  for (;;) {
+    const line = render();
+    if (line !== null) return line;
+    const shortenable = fields.find((f) => f.variant === 0 && f.text.length > 1);
+    if (shortenable) { shortenable.variant = 1; continue; }
+    const victim = fields.filter((f) => f.drop > 0).sort((x, y) => y.drop - x.drop)[0];
+    if (!victim) break;
+    fields.splice(fields.indexOf(victim), 1);
+  }
+  return truncateAnsi(fields.map((f) => f.paint(f.text[f.variant])).join(sep), width);
 }
 
 /** Incrementally feeds new bytes of an NDJSON file to onEvent.
@@ -151,7 +186,7 @@ export async function follow({ getJob, getStatus, out = process.stdout, input = 
   let footerShown = false;
   const showFooter = () => {
     if (!tty) return;
-    out.write('\r\x1b[2K' + clip(footer({ job, status, stats: renderer.stats, color, currentWorktree })));
+    out.write('\r\x1b[2K' + clip(footer({ job, status, stats: renderer.stats, color, currentWorktree, width: width() - 1 })));
     footerShown = true;
   };
   const write = (lines) => {
@@ -194,7 +229,7 @@ export async function follow({ getJob, getStatus, out = process.stdout, input = 
     if (stop && status === 'running') {
       write([`detached; ${job.id} keeps running (inspect ${job.id} to rejoin, cancel ${job.id} to stop it)`]);
     } else if (tty || !live) {
-      out.write(footer({ job, status, stats: renderer.stats, color, currentWorktree }) + '\n');
+      out.write(footer({ job, status, stats: renderer.stats, color, currentWorktree, width: tty ? width() - 1 : 0 }) + '\n');
     }
     return { status, detached: stop && status === 'running' };
   } finally {

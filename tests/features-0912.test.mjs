@@ -176,7 +176,7 @@ test('inspect finds jobs started in another worktree, from the main checkout and
   }
   const done = run(sb, ['inspect', id, '--no-follow', '--no-color'], env);
   assert.equal(done.code, 0, done.stderr);
-  assert.match(done.stdout, /\[feature-wt\]/, 'the footer names the other worktree');
+  assert.match(done.stdout, /⎇ feature-wt/, 'the footer names the other worktree');
 
   // No id: the latest job of any worktree.
   const latest = run(sb, ['inspect', '--no-follow', '--no-color'], env);

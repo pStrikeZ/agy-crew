@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
+import { colorDepth, palette } from '../companion/palette.mjs';
 import { wrapAnsi, visibleWidth, renderFrame, handleKey, parseKeys, runTui, tabLabel } from '../companion/tui.mjs';
 
 const plain = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
@@ -35,7 +36,7 @@ describe('frame', () => {
     assert.ok(frame.every((row) => visibleWidth(row) === 80), 'no row over or under width');
     assert.match(plain(frame[0]), /0 jobs.*1 research·1111 ●.*2 implement·2222 ●/);
     assert.deepEqual(frame.slice(1, 4).map((r) => plain(r).trim()), ['one', 'two', 'three']);
-    assert.match(plain(frame[6]), /running {2}research-aaa-1111/);
+    assert.match(plain(frame[6]), /● running · research-aaa-1111/);
     assert.match(plain(frame[7]), /q quit/);
   });
 
@@ -72,6 +73,19 @@ describe('overview and keys', () => {
     assert.match(frame[3], /research·aaaa .*done/);
     assert.match(frame[4], /^▸.*review·bbbb .*error/, 'cursor marks the selected row');
     assert.match(frame[8], /0 running {2}2 recent/);
+  });
+
+  test('overview and tabs are coloured by status; the selected row and active tab keep their colours on a background', () => {
+    const state = { views: [view('research-aaa-1111', 'research', [], 'error')], active: 0, cursor: 1, known: new Map(),
+      rows: [row('research-a-aaaa1111', 'running'), row('review-b-bbbb2222', 'error')] };
+    const frame = renderFrame(state, 80, 10);
+    assert.match(frame[3], /\x1b\[33mrunning\x1b\[39m/, 'status word in its colour');
+    assert.ok(frame[3].includes(`\x1b[${palette('muted')}m`) && /\d+[hms]\S*\x1b\[39m/.test(frame[3]), 'duration is muted');
+    assert.ok(frame[4].startsWith(`\x1b[${palette('select')}m`) && /\x1b\[31merror\x1b\[39m/.test(frame[4]), 'selected row: background, status colour kept');
+    assert.equal(frame[4].split('\x1b[0m').length, 2, 'one full reset, at the end of the row');
+    assert.ok(frame[0].startsWith(`\x1b[1;${palette('bar')}m 0 jobs \x1b[0m`), 'active tab');
+    assert.match(frame[0], /\x1b\[31m✘\x1b\[39m/, 'a failed tab shows its red mark though inactive');
+    for (const f of frame) assert.equal(visibleWidth(f), 80);
   });
 
   test('parse escape sequences whole; switch, jump and quit', () => {
@@ -264,5 +278,17 @@ describe('run loop', () => {
     input.emit('data', Buffer.from('q'));
     await finished;
     assert.doesNotMatch(out.written, /\?1000h/);
+  });
+});
+
+describe('palette', () => {
+  test('colour depth: override, then COLORTERM, then a 256color TERM, else 16', () => {
+    assert.equal(colorDepth({ COLORTERM: 'truecolor' }), 24);
+    assert.equal(colorDepth({ TERM: 'tmux-256color' }), 256);
+    assert.equal(colorDepth({ TERM: 'xterm' }), 16);
+    assert.equal(colorDepth({ TERM: 'xterm', AGY_CREW_COLOR_DEPTH: 'truecolor' }), 24, 'forced, for terminals that do not say');
+    assert.equal(colorDepth({ COLORTERM: 'truecolor', AGY_CREW_COLOR_DEPTH: '16' }), 16);
+    assert.match(palette('bar', { AGY_CREW_COLOR_DEPTH: '256' }), /^48;5;\d+$/);
+    assert.match(palette('muted', { AGY_CREW_COLOR_DEPTH: 'truecolor' }), /^38;2;\d+;\d+;\d+$/);
   });
 });

@@ -1,61 +1,23 @@
 // Full-screen, tmux-style `inspect`: one tab per job, all tailed live.
 // Read-only like the plain view: it never writes state, and quitting never
 // cancels a job. The screen is diffed row by row, so idle ticks write nothing.
-import { createRenderer, createTail, footer } from './inspect.mjs';
+import { createRenderer, createTail, footer, STATUS_STYLE } from './inspect.mjs';
+import { charWidth, visibleWidth, wrapAnsi } from './textwidth.mjs';
+import { palette } from './palette.mjs';
+export { charWidth, visibleWidth, wrapAnsi };
 
 const MAX_LINES = 5000;
-const SGR = /\x1b\[[0-9;]*m/y;
-const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
 
-/** Terminal cell width of a code point: 2 for East Asian wide and emoji. */
-export function charWidth(cp) {
-  if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return 0;
-  if (cp >= 0x300 && cp <= 0x36f) return 0;
-  if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f)) return 0;
-  return (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) ||
-    (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xff60) ||
-    (cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x1f300 && cp <= 0x1faff) || (cp >= 0x20000 && cp <= 0x3fffd) ? 2 : 1;
-}
-
-export const visibleWidth = (text) => {
-  let w = 0;
-  for (const ch of stripAnsi(text)) w += charWidth(ch.codePointAt(0));
-  return w;
-};
-
-/** Hard-wrap one line to `width` cells. Colour set before a break is
- *  re-applied on the next row, so wrapped rows keep their styling. */
-export function wrapAnsi(line, width) {
-  const rows = [];
-  let row = '', w = 0, active = '';
-  for (let i = 0; i < line.length;) {
-    SGR.lastIndex = i;
-    const m = SGR.exec(line);
-    if (m) {
-      row += m[0];
-      active = m[0] === '\x1b[0m' ? '' : active + m[0];
-      i += m[0].length;
-      continue;
-    }
-    const ch = String.fromCodePoint(line.codePointAt(i));
-    i += ch.length;
-    const cw = charWidth(ch.codePointAt(0));
-    if (w + cw > width && w > 0) {
-      rows.push(row + (active ? '\x1b[0m' : ''));
-      row = active; w = 0;
-    }
-    row += ch; w += cw;
-  }
-  rows.push(row);
-  return rows;
-}
+/** Backgrounds and secondary text, chosen for the terminal's colour depth (see palette.mjs).
+ *  Styles reset only their foreground, so a bar's background survives them. */
+const barBg = () => `\x1b[${palette('bar')}m`;
+const selectBg = () => `\x1b[${palette('select')}m`;
 
 const clip = (text, width) => wrapAnsi(text, Math.max(1, width))[0];
 const pad = (text, width) => text + ' '.repeat(Math.max(0, width - visibleWidth(text)));
 
-const DOTS = { running: ['33', '●'], done: ['32', '●'], error: ['31', '●'], crashed: ['31', '●'],
-  canceled: ['35', '●'], attention: ['33', '!'] };
-const dot = (status) => { const [c, g] = DOTS[status] || ['0', '●']; return `\x1b[${c}m${g}\x1b[0m`; };
+const tone = (code, text) => `\x1b[${code}m${text}\x1b[${code === '2' || code === '1' ? '22' : '39'}m`;
+const dot = (status) => { const [c, g] = STATUS_STYLE[status] || ['39', '●']; return tone(c, g); };
 
 /** "research-mvwgxqz7-e58263f0" → "research·e582" */
 export const tabLabel = (job) => `${job.mode}·${String(job.id).split('-').pop().slice(0, 4)}`;
@@ -70,7 +32,7 @@ const ago = (job, now) => {
 function overviewRows(state, cols, height, now) {
   const rows = state.rows || [];
   const running = rows.filter((r) => r.status === 'running').length;
-  const out = [running ? `${running} running, ${rows.length} recent jobs` : 'No tasks currently running.',
+  const out = [running ? `${tone('33', `${running} running`)}, ${rows.length} recent jobs` : 'No tasks currently running.',
     rows.length ? (running ? '' : 'Recent jobs — select one and press Enter to view it.') : 'Jobs appear here as soon as one is started.'];
   state.cursor = Math.min(Math.max(0, state.cursor || 0), Math.max(0, rows.length - 1));
   const room = Math.max(1, height - out.length);
@@ -79,8 +41,12 @@ function overviewRows(state, cols, height, now) {
   state.listTop = 1 + out.length;   // 0-based screen row of the first job line (below the tab bar)
   rows.slice(first, first + room).forEach((r, k) => {
     const open = state.known?.has(r.job.id) ? '▪' : ' ';
-    const line = `${first + k === state.cursor ? '▸' : ' '}${open}${dot(r.status)} ${pad(tabLabel(r.job), 16)}${pad(r.status, 10)}${pad(ago(r.job, now), 8)}${pad(hhmm(r.job.started_at), 10)}${r.job.model || ''}${r.job.worktree && r.job.worktree !== state.currentWorktree ? `  [${r.job.worktree_name || r.job.worktree}]` : ''}`;
-    out.push(first + k === state.cursor ? `\x1b[7m${pad(clip(line, cols), cols)}\x1b[0m` : line);
+    const selected = first + k === state.cursor;
+    const [code] = STATUS_STYLE[r.status] || ['39'];
+    const elsewhere = r.job.worktree && r.job.worktree !== state.currentWorktree ? `  ${tone('36', `⎇ ${r.job.worktree_name || r.job.worktree}`)}` : '';
+    const line = `${selected ? '▸' : ' '}${open}${dot(r.status)} ${pad(tabLabel(r.job), 16)}${pad(tone(code, r.status), 10)}` +
+      `${pad(tone(palette('muted'), ago(r.job, now)), 8)}${pad(tone(palette('muted'), hhmm(r.job.started_at)), 10)}${tone(palette('muted'), r.job.model || '')}${elsewhere}`;
+    out.push(selected ? `${selectBg()}${pad(clip(line, cols), cols)}\x1b[0m` : line);
   });
   return out;
 }
@@ -96,7 +62,8 @@ export function renderFrame(state, cols, rows, now = Date.now()) {
   const { views } = state;
 
   // Tab bar: slide a window around the active page when they do not all fit.
-  const tabs = [{ text: ' 0 jobs ' }, ...views.map((v, i) => ({ text: ` ${i + 1} ${tabLabel(v.job)} ${dot(v.status)} ` }))];
+  const tabs = [{ label: ' 0 jobs ', mark: '' }, ...views.map((v, i) => ({ label: ` ${i + 1} ${tabLabel(v.job)} `, mark: dot(v.status), tail: ' ' }))]
+    .map((t) => ({ ...t, text: `${t.label}${t.mark}${t.tail || ''}` }));
   let lo = state.active, hi = state.active, used = visibleWidth(tabs[lo].text);
   for (;;) {
     if (hi + 1 < tabs.length && used + visibleWidth(tabs[hi + 1].text) <= cols) { hi++; used += visibleWidth(tabs[hi].text); }
@@ -109,7 +76,7 @@ export function renderFrame(state, cols, rows, now = Date.now()) {
     const w = visibleWidth(tabs[i].text);
     state.tabHits.push({ from: col, to: col + w - 1, index: i });
     col += w;
-    bar += i === state.active ? `\x1b[7m${tabs[i].text}\x1b[0m` : tabs[i].text;
+    bar += i === state.active ? `\x1b[1;${palette('bar')}m${tabs[i].text}\x1b[0m` : `${tone(palette('muted'), tabs[i].label)}${tabs[i].mark}${tabs[i].tail || ''}`;
   }
   frame.push(pad(clip(bar, cols), cols));
 
@@ -130,10 +97,10 @@ export function renderFrame(state, cols, rows, now = Date.now()) {
     const shown = wrapped.slice(Math.max(0, end - height), end);
     for (const line of shown) frame.push(pad(line, cols));
     for (let i = shown.length; i < height; i++) frame.push(pad('', cols));
-    status = footer({ job: view.job, status: view.status, stats: view.renderer.stats, now, currentWorktree: state.currentWorktree });
+    status = footer({ job: view.job, status: view.status, stats: view.renderer.stats, now, color: true, width: cols, muted: palette('muted'), currentWorktree: state.currentWorktree });
     if (view.scroll > 0) hint = `scrolled back ${view.scroll} lines — End to follow`;
   }
-  frame.push(`\x1b[7m${pad(clip(status, cols), cols)}\x1b[0m`);
+  frame.push(`${barBg()}${pad(clip(status, cols), cols)}\x1b[0m`);
   frame.push(`\x1b[2m${pad(clip(hint, cols), cols)}\x1b[0m`);
   return frame;
 }
