@@ -667,12 +667,53 @@ async function startShared(wanted, family, agyArgs, deps, homeFlag = null) {
     () => updatePool((pool) => { pool.leases = pool.leases.filter((l) => l.id !== hold.id); settleShared(pool); }), launch.env);
 }
 
-const STATUSLINE_TAP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'statusline.mjs');
+const STATUSLINE_TAP_URL = new URL('./statusline.mjs', import.meta.url).href;
+const STATUSLINE_TAP = fileURLToPath(STATUSLINE_TAP_URL);
 
-/** One word of a status-line command line, quoted for the shell agy runs it in. */
-function shellWord(word) {
-  if (process.platform === 'win32') return /\s/.test(word) ? `"${word}"` : word;
+/** One word of a POSIX shell command line. */
+function posixShellWord(word) {
   return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+/** True when `word` passes through Windows cmd.exe intact without quotes. */
+function isWinBareSafe(word) {
+  return word.length > 0 && !/[\s"&|<>()^%!;,=]/.test(word);
+}
+
+/** Build the statusLine command and any extra environment needed to run the
+ *  tap. On Windows agy runs `statusLine.command` via Go's exec.Command("cmd",
+ *  "/c", command), whose EscapeArg turns any `"` into `\"` — which cmd.exe
+ *  does not unescape. Avoid double quotes altogether on Windows: resolve Node
+ *  via PATH when its path cannot stand bare, and load the tap via
+ *  AGY_CREW_STATUSLINE_TAP when its path cannot. */
+export function statusLineTapCommand({
+  platform = process.platform,
+  execPath = process.execPath,
+  tapPath = STATUSLINE_TAP,
+  tapUrl = STATUSLINE_TAP_URL,
+  env = process.env,
+} = {}) {
+  if (platform !== 'win32') {
+    return { command: `${posixShellWord(execPath)} ${posixShellWord(tapPath)}`, env: {} };
+  }
+  const extraEnv = {};
+  let nodeCmd = execPath;
+  if (!isWinBareSafe(execPath)) {
+    const base = path.win32.basename(execPath);
+    const dir = path.win32.dirname(execPath);
+    nodeCmd = isWinBareSafe(base) ? base : 'node';
+    const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
+    const current = env[pathKey] || '';
+    const norm = (p) => p.trim().replace(/^"(.*)"$/, '$1').replace(/[\\/]+$/, '').toLowerCase();
+    const want = norm(dir);
+    const present = current.split(';').some((entry) => entry && norm(entry) === want);
+    if (want && !present) extraEnv[pathKey] = current ? `${dir};${current}` : dir;
+  }
+  if (isWinBareSafe(tapPath)) {
+    return { command: `${nodeCmd} ${tapPath}`, env: extraEnv };
+  }
+  extraEnv.AGY_CREW_STATUSLINE_TAP = tapUrl;
+  return { command: `${nodeCmd} -e import(process.env.AGY_CREW_STATUSLINE_TAP)`, env: extraEnv };
 }
 
 /** The value of agy's own --settings in `args`: { index, count, value } or null. */
@@ -715,12 +756,13 @@ export function statusLineLaunch(home, agyArgs, account, env = process.env) {
   const next = 'statusLine' in overlay ? overlay.statusLine : file.statusLine;
   const hasNext = !!next && typeof next.command === 'string' && next.command.trim() !== '';
   if (next && next.type && next.type !== 'command') return untouched;
+  const tapCmd = statusLineTapCommand({ env });
   const tap = { ...(hasNext ? next : {}), type: 'command',
-    command: `${shellWord(process.execPath)} ${shellWord(STATUSLINE_TAP)}`,
+    command: tapCmd.command,
     stack_with_default: hasNext ? next.stack_with_default ?? false : true };
   const rest = given ? [...agyArgs.slice(0, given.index), ...agyArgs.slice(given.index + given.count)] : agyArgs;
   return { args: ['--settings', JSON.stringify({ ...overlay, statusLine: tap }), ...rest],
-    env: { AGY_CREW_STATUSLINE_ACCOUNT: account, ...(hasNext ? { AGY_CREW_STATUSLINE_NEXT: JSON.stringify(next) } : {}) } };
+    env: { ...tapCmd.env, AGY_CREW_STATUSLINE_ACCOUNT: account, ...(hasNext ? { AGY_CREW_STATUSLINE_NEXT: JSON.stringify(next) } : {}) } };
 }
 
 /** agy with the terminal attached, in the current directory; release() runs

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { agyCalls, sandbox } from './helpers.mjs';
 import { envCalls, globalHomeOf, readPool, runAsync, seedPool, writePool } from './pool-helpers.mjs';
-import { statusLineLaunch } from '../companion/accounts.mjs';
+import { statusLineLaunch, statusLineTapCommand } from '../companion/accounts.mjs';
 import { poolsFromPayload } from '../companion/pool/statusline.mjs';
 
 const TAP = path.join(import.meta.dirname, '..', 'companion', 'statusline.mjs');
@@ -176,4 +176,81 @@ test('start runs agy with the tap, tells it the lent account, and pins the pool 
   assert.equal(call.HOME, path.join(globalHomeOf(sb), 'shared', 'home'));
   assert.equal(call.AGY_CREW_HOME, globalHomeOf(sb), 'the session, its status line and any agy-crew inside it find this pool');
   writePool(sb, readPool(sb)); // the pool is still readable after the session
+});
+
+test('Windows tap command never contains double quotes, even when Node or the tap path has spaces', async () => {
+  const tapPath = 'C:\\Users\\alice\\.agents\\skills\\agy-crew\\companion\\statusline.mjs';
+  const spacedTap = 'C:\\Users\\John Doe\\.agents\\skills\\agy-crew\\companion\\statusline.mjs';
+  const spacedUrl = 'file:///C:/Users/John%20Doe/.agents/skills/agy-crew/companion/statusline.mjs';
+
+  // Node in "D:\Program Files\nodejs\node.exe", already on Path (case-insensitive, trailing slash):
+  const onPath = statusLineTapCommand({
+    platform: 'win32',
+    execPath: 'D:\\Program Files\\nodejs\\node.exe',
+    tapPath,
+    env: { Path: 'C:\\Windows\\System32;d:\\program files\\nodejs\\' },
+  });
+  assert.equal(onPath.command, `node.exe ${tapPath}`);
+  assert.doesNotMatch(onPath.command, /"/);
+  assert.deepEqual(onPath.env, {});
+
+  // Node in "D:\Program Files\nodejs\node.exe", NOT on Path: prepends preserving Path casing.
+  const offPath = statusLineTapCommand({
+    platform: 'win32',
+    execPath: 'D:\\Program Files\\nodejs\\node.exe',
+    tapPath,
+    env: { Path: 'C:\\Windows\\System32' },
+  });
+  assert.equal(offPath.command, `node.exe ${tapPath}`);
+  assert.deepEqual(offPath.env, { Path: 'D:\\Program Files\\nodejs;C:\\Windows\\System32' });
+
+  // Both Node and tap path have spaces: loads tap via AGY_CREW_STATUSLINE_TAP without quotes.
+  const bothSpaced = statusLineTapCommand({
+    platform: 'win32',
+    execPath: 'D:\\Program Files\\nodejs\\node.exe',
+    tapPath: spacedTap,
+    tapUrl: spacedUrl,
+    env: { Path: 'D:\\Program Files\\nodejs' },
+  });
+  assert.equal(bothSpaced.command, 'node.exe -e import(process.env.AGY_CREW_STATUSLINE_TAP)');
+  assert.doesNotMatch(bothSpaced.command, /"/);
+  assert.deepEqual(bothSpaced.env, { AGY_CREW_STATUSLINE_TAP: spacedUrl });
+
+  // Bare-safe Node and tap path: used directly without touching PATH.
+  const bare = statusLineTapCommand({
+    platform: 'win32',
+    execPath: 'C:\\nodejs\\node.exe',
+    tapPath,
+    env: {},
+  });
+  assert.equal(bare.command, `C:\\nodejs\\node.exe ${tapPath}`);
+  assert.deepEqual(bare.env, {});
+
+  // End-to-end check that the -e import(process.env.AGY_CREW_STATUSLINE_TAP) form runs the tap
+  // cleanly, forwards exit code, records quota, and hides AGY_CREW_STATUSLINE_TAP from the next hook.
+  const sb = sandbox('tap-env-import');
+  seedPool(sb, [{ name: 'a', email: 'a@x' }]);
+  const nextScript = path.join(sb.root, 'check-env.mjs');
+  fs.writeFileSync(nextScript, "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{process.stdout.write(String(process.env.AGY_CREW_STATUSLINE_TAP ?? 'clean'));process.exit(5)})");
+  const r = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', 'import(process.env.AGY_CREW_STATUSLINE_TAP)'], {
+      cwd: sb.repo,
+      env: {
+        ...process.env,
+        HOME: path.join(sb.root, 'session-home'),
+        AGY_CREW_HOME: globalHomeOf(sb),
+        AGY_CREW_STATUSLINE_ACCOUNT: 'a',
+        AGY_CREW_STATUSLINE_TAP: new URL('../companion/statusline.mjs', import.meta.url).href,
+        AGY_CREW_STATUSLINE_NEXT: JSON.stringify({ type: 'command', command: `"${process.execPath}" "${nextScript}"` }),
+      },
+    });
+    let stdout = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (c) => { stdout += c; });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout }));
+    child.stdin.end(JSON.stringify(payload()));
+  });
+  assert.deepEqual(r, { code: 5, stdout: 'clean' });
+  assert.equal(readPool(sb).quota.a.source, 'statusline');
 });

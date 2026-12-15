@@ -53,6 +53,7 @@ function runNext(command, raw) {
   const env = { ...process.env };
   delete env.AGY_CREW_STATUSLINE_NEXT;
   delete env.AGY_CREW_STATUSLINE_ACCOUNT;
+  delete env.AGY_CREW_STATUSLINE_TAP;
   return new Promise((resolve) => {
     let child;
     try {
