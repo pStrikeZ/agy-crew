@@ -12,7 +12,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { PRODUCT } from './identity.mjs';
-import { redirectTaskLogs } from './tasklog-tmpfs.mjs';
 import { accountEnv } from './pool/env.mjs';
 import { accountDir, accountHome, accountSettingsPath, beginSharedFiles, loadPool, poolExists, poolPaths, settleShared,
   realHome, sharedHome, START_HOMES, startHomeMode, tokenPath, updatePool, validateAccountName, PoolError } from './pool/state.mjs';
@@ -773,7 +772,6 @@ async function runInteractive(home, agyArgs, { agyCommand }, release, extraEnv =
   const ignore = () => {};
   const forward = (signal) => { try { child.kill(signal); } catch {} };
   let child;
-  const taskLogs = redirectTaskLogs(home);
   process.on('SIGINT', ignore);
   for (const s of ['SIGTERM', 'SIGHUP']) process.on(s, forward);
   try {
@@ -786,7 +784,6 @@ async function runInteractive(home, agyArgs, { agyCommand }, release, extraEnv =
   } finally {
     process.off('SIGINT', ignore);
     for (const s of ['SIGTERM', 'SIGHUP']) process.off(s, forward);
-    taskLogs.stop();
     release();
   }
 }

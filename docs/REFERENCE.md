@@ -361,7 +361,6 @@ An account whose credential is on loan to a running job is skipped (the table sh
 | `AGY_CREW_NO_UPDATE_CHECK` | `1` disables the daily npm update check on interactive `start` / full-screen `inspect` |
 | `AGY_CREW_COLOR_DEPTH` | `16`, `256` or `truecolor`: colours for the full-screen `inspect`. Guessed from `COLORTERM` / `TERM` otherwise; set it when a terminal supports more than it reports (Windows Terminal under tmux) |
 | `AGY_CREW_LINKS` | `text` shows a link's address after its label in `inspect` instead of making the label clickable (for terminals without OSC 8 support) |
-| `AGY_CREW_TASKLOG_TMPFS` | `0` turns off keeping agy's background-task logs in tmpfs during `start` (Linux) |
 
 ### State layout
 
