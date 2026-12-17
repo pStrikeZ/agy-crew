@@ -2,7 +2,7 @@
  * Daily npm update check for interactive CLI use.
  *
  * The check is deliberately outside the agent path: `start`, the full-screen
- * `inspect` TUI, and the human-facing `accounts list` / `accounts quota` table
+ * `inspect` TUI, `refresh`, and the human-facing `accounts list` table
  * qualify. Every candidate must have a TTY and must not carry a known coding-
  * harness marker in its environment, so skill-driven calls never read the
  * cache, touch the network, or print anything.
@@ -181,11 +181,12 @@ export function isInteractiveUpdateCheck(cmd, rest = [], {
   if (env.AGY_CREW_NO_UPDATE_CHECK === '1') return false;
   if (isHarnessInvocation(env)) return false;
   if (cmd === 'start') return true;
+  if (cmd === 'refresh') return !rest.includes('--json');
   if (cmd === 'inspect') return !rest.includes('--plain') && !rest.includes('--no-follow');
   if (cmd === 'accounts') {
     if (rest.includes('--json')) return false;
     const subcommand = rest.find((arg) => !arg.startsWith('-'));
-    return subcommand === 'list' || subcommand === 'quota';
+    return subcommand === 'list';
   }
   return false;
 }

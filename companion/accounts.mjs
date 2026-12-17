@@ -791,7 +791,7 @@ async function runInteractive(home, agyArgs, { agyCommand }, release, extraEnv =
 const SPINNER = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
-/** Progress of `quota --refresh` on stderr, so stdout stays the table or JSON.
+/** Progress of `refresh` on stderr, so stdout stays the table or JSON.
  *  Only a terminal gets anything: one line that rewrites itself, saying which
  *  account is being asked and for how long (the clock restarts for each
  *  account and turns yellow, then red, as it nears the timeout). It is erased
@@ -831,15 +831,15 @@ export function refreshProgress(total, { retry = false, stream = process.stderr 
   };
 }
 
-async function cmdQuota(opts, deps) {
+export async function cmdRefresh(opts, deps) {
   const pool = currentPool();
-  const names = [...new Set(opts._.slice(1))];
+  const names = [...new Set(opts._)];
   for (const name of names) requireAccount(pool, name);
   const targets = names.length ? names : pool.accounts.map((a) => a.name);
+  const plan = planRefresh(pool, targets, { explicit: names.length > 0, all: Boolean(opts.all) });
   let tripped = null;
   let interrupted = false;
-  if (opts.refresh) {
-    const plan = planRefresh(pool, targets, { explicit: names.length > 0 });
+  if (plan.targets.length) {
     const progress = refreshProgress(plan.targets.length, { retry: plan.retry });
     const abort = new AbortController();
     const onInterrupt = () => abort.abort();
@@ -859,8 +859,12 @@ async function cmdQuota(opts, deps) {
   if (interrupted) process.exitCode = 130;
   if (opts.json) return printJson({ accounts: rows });
   if (!rows.length) return out('No pool accounts. Add one with `accounts login <name>`.');
-  const table = quotaTableOptions(!opts.refresh);
+  const table = quotaTableOptions(false);
   const lines = renderQuotaTable(quotaEntries(latest, rows.map((r) => ({ name: r.name, snapshot: r.snapshot }))), now, table);
+  if (!plan.targets.length) {
+    const note = `all accounts up to date · run \`${PRODUCT} refresh --all\` to force`;
+    lines.push('', table.color ? `\x1b[2m${note}\x1b[0m` : note);
+  }
   lines.push(...renderTripNote(tripped, table.color));
   const cooling = rows.flatMap((r) => r.cooldowns.map((c) => ({ name: r.name, ...c })));
   if (cooling.length) lines.push('', ...renderCooldowns(cooling, now, { color: quotaTableOptions().color }));
@@ -907,14 +911,12 @@ export async function cmdAccounts(opts, deps) {
     case 'start-home': return cmdStartHome(opts);
     case 'cooldown': return cmdCooldown(opts);
     case 'hold': return cmdHold(opts);
-    case 'quota': return cmdQuota(opts, deps);
     default:
-      throw new PoolError('usage: accounts <list|login|import|remove|rename|refresh-email|enable|disable|parallel|start-home|cooldown|hold|quota> ...\n' +
+      throw new PoolError('usage: accounts <list|login|import|remove|rename|refresh-email|enable|disable|parallel|start-home|cooldown|hold> ...\n' +
         '  accounts list [--json]\n  accounts login <name>\n  accounts import <name> --home <dir>\n' +
         '  accounts remove <name> [--yes]\n  accounts rename <old> <new>\n  accounts refresh-email [<name>...] [--json]\n  accounts enable|disable <name>\n' +
         '  accounts parallel <name> [<n>]\n  accounts start-home [shared|real]\n' +
         '  accounts cooldown clear <name> [--family <f>]\n  accounts cooldown record <name> --family <f> --retry-at <time>\n' +
-        '  accounts hold acquire <name> --pid <pid> [--family <f>] [--json]\n  accounts hold release <id> [--json]\n' +
-        '  accounts quota [<name>...] [--refresh] [--json]');
+        '  accounts hold acquire <name> --pid <pid> [--family <f>] [--json]\n  accounts hold release <id> [--json]');
   }
 }

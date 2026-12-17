@@ -104,7 +104,7 @@ test('completion: commands, subcommands, flags and flag values', () => {
   assert.deepEqual(complete(sb, 'ask', '--account', ''), ['auto', 'work', 'spare']);
   assert.deepEqual(complete(sb, 'accounts', 'rename', 'w'), ['work']);
   assert.deepEqual(complete(sb, 'accounts', 'rename', 'work', ''), [], 'the new name is free text');
-  assert.deepEqual(complete(sb, 'accounts', 'quota', 'work', ''), ['work', 'spare'].filter((n) => n !== 'work'), 'repeatable account list');
+  assert.deepEqual(complete(sb, 'refresh', 'work', ''), ['work', 'spare'].filter((n) => n !== 'work'), 'repeatable account list');
   assert.deepEqual(complete(sb, 'accounts', 'cooldown', ''), ['clear', 'record']);
   assert.deepEqual(complete(sb, 'accounts', 'cooldown', 'record', 'work', '--f'), ['--family']);
   assert.deepEqual(complete(sb, 'install', '--hosts', 'claude,s'), ['claude,shared']);

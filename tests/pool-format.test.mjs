@@ -215,7 +215,7 @@ test('pools without any window are left out, and an unparseable time does not br
 
 test('a snapshot older than ten minutes adds one hint line; a trip note names where the run stopped', () => {
   const old = renderQuotaTable([{ name: 'a', snapshot: snap({ gemini: { short: win(0.5, HOUR), weekly: win(1, HOUR) } }, 3 * HOUR) }], NOW);
-  assert.equal(old.at(-1), 'cached 3h ago · run accounts quota --refresh');
+  assert.equal(old.at(-1), 'cached 3h ago · run agy-crew refresh');
   assert.ok(!renderQuotaTable([{ name: 'a', snapshot: snap({ gemini: { short: win(0.5, HOUR), weekly: win(1, HOUR) } }, 3 * HOUR) }], NOW, { hint: false }).join('\n').includes('cached'));
   assert.ok(!renderQuotaTable([{ name: 'a', disabled: true, snapshot: snap({ gemini: { short: win(0.5, HOUR), weekly: win(1, HOUR) } }, 3 * HOUR) }], NOW).join('\n').includes('cached'), 'a disabled account does not age the table');
   assert.deepEqual(renderTripNote({ at: 5, total: 9, left: 4, kind: 'timeout', streak: 2 }), ['', '✗ 2 timeouts in a row · stopped at 5/9 · 4 left on cache']);
@@ -227,7 +227,7 @@ test('quota table covers a missing snapshot and an empty one; cooldowns list fam
     { name: 'b', snapshot: null },
     { name: 'c', snapshot: snap({}) },
   ], NOW));
-  assert.match(lines[1], /^ {2}- +b +not refreshed \(run `accounts quota --refresh`\)$/);
+  assert.match(lines[1], /^ {2}- +b +not refreshed \(run `agy-crew refresh`\)$/);
   const cool = renderCooldowns([{ name: 'a', family: 'gemini-3.8-flash', retry_at: iso(62 * MIN) }], NOW);
   assert.equal(cool[0], 'COOLDOWNS');
   assert.match(cool[1], /^a {2}gemini-3.8-flash {2}until .*\(in 1h02m\)$/);

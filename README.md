@@ -154,7 +154,7 @@ Follow these top to bottom after installing.
    agy-crew accounts login work1     # sign in with the browser; pick any name
    agy-crew accounts login work2     # repeat for each further account (a different Google account each)
    agy-crew accounts list            # each should show ready
-   agy-crew accounts quota --refresh # current quota per account
+   agy-crew refresh                  # refresh stale or recently used accounts' quota
    ```
 
    On Route A′ replace `agy-crew` with `node <clone>/companion/agy-companion.mjs`. More in [Account pool](#account-pool).
@@ -189,7 +189,7 @@ agy-crew uninstall --all && npm uninstall -g agy-crew
 
 For a `npm link` checkout, `git pull` then `agy-crew install` refreshes the bundle.
 
-Interactive `agy-crew start`, the full-screen `agy-crew inspect`, and the human-facing `agy-crew accounts list` / `accounts quota` tables check npm at most once a day. When a newer release exists they print a one-line upgrade notice. The check needs a TTY and is skipped when a coding-harness environment is detected, so skill-driven calls never check, wait, or write anything. Disable it with `AGY_CREW_NO_UPDATE_CHECK=1`; the result is cached in `~/.agy-crew/update-check.json`.
+Interactive `agy-crew start`, the full-screen `agy-crew inspect`, `agy-crew refresh`, and the human-facing `agy-crew accounts list` table check npm at most once a day. When a newer release exists they print a one-line upgrade notice. The check needs a TTY and is skipped when a coding-harness environment is detected, so skill-driven calls never check, wait, or write anything. Disable it with `AGY_CREW_NO_UPDATE_CHECK=1`; the result is cached in `~/.agy-crew/update-check.json`.
 
 Route A′ (git clone):
 
@@ -249,7 +249,7 @@ agy-crew accounts list              # shows work1 as ready
 
 From then on, runs pick an account automatically (`--account auto` is the default): an idle account first, then the one with the most known quota left. Repeat `login` with another name for more accounts. Your own agy login (**live**) is never pooled: `auto` never uses it and it never lends credentials. It is used only with `--account live`, or when the pool has no enabled account, so an empty pool changes nothing.
 
-When an account hits a quota limit, the companion records a cooldown for that account and quota pool (all Gemini models share one pool, everything else the other; until the reset time agy reports, or 60 minutes if none). A run that had not started a conversation fails over to another account. A run in the middle of a conversation stays bound to its account, because the history lives there; if that account is cooling, an idle account lends its credential for the rest of the run and the token files are restored afterwards, including after a crash. If nothing can continue, the job ends with `quota_exhausted` and a `retry_at`, and you decide when to `continue`. An upstream 503 (`No capacity available for model ...`) parks the account for 3 minutes so the next run uses another one, and a task that had changed nothing is rerun from its original prompt as a new conversation rather than continued; if it still ends with `upstream_unavailable` before agy did anything, start the task again instead of using `continue`. `agy-crew accounts quota --refresh` asks Google's Cloud Code service for current quota; that is the only command that uses the network.
+When an account hits a quota limit, the companion records a cooldown for that account and quota pool (all Gemini models share one pool, everything else the other; until the reset time agy reports, or 60 minutes if none). A run that had not started a conversation fails over to another account. A run in the middle of a conversation stays bound to its account, because the history lives there; if that account is cooling, an idle account lends its credential for the rest of the run and the token files are restored afterwards, including after a crash. If nothing can continue, the job ends with `quota_exhausted` and a `retry_at`, and you decide when to `continue`. An upstream 503 (`No capacity available for model ...`) parks the account for 3 minutes so the next run uses another one, and a task that had changed nothing is rerun from its original prompt as a new conversation rather than continued; if it still ends with `upstream_unavailable` before agy did anything, start the task again instead of using `continue`. `agy-crew refresh` asks Google's Cloud Code service for current quota (by default only accounts used since their last refresh or not refreshed within 7 days; `--all` forces all); that is the only command that uses the network.
 
 Already have accounts? `agy-crew accounts import work2 --home <dir>` copies the token from an existing HOME-shaped directory, such as an agy-cli-manager account directory (`~/.agy-cli-manager/accounts/<name>`). agy-cli-manager is not needed otherwise; import is just a file copy plus the usual email and duplicate checks. Other subcommands: `enable`, `disable`, `parallel <name> [<n>]`, `cooldown clear|record`, `hold acquire|release`, `remove --yes`. To use a pool account by hand, `agy-crew start work1` opens interactive agy as that account in the current directory and keeps background runs off it until you exit (arguments after `--` go to agy). Full details in the [reference](docs/REFERENCE.md#accounts).
 

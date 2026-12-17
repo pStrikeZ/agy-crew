@@ -216,7 +216,7 @@ export function renderQuotaTable(entries, now, { width = 80, color = false, hint
       if (Number.isFinite(Date.parse(data?.refreshed_at))) sub = [`${formatShort(now - Date.parse(data.refreshed_at))} ago`, failed ? 'r' : 'dim'];
     }
     let message = null;
-    if (!snapshot) message = 'not refreshed (run `accounts quota --refresh`)';
+    if (!snapshot) message = 'not refreshed (run `agy-crew refresh`)';
     else if (!pools.length) message = failed ? 'no data' : 'no quota data';
     return { name, snapshot, failed, pools, mark, sub, message, bad, disabled: Boolean(entry.disabled), sinks: bad && !entry.held, gemini: tightest(data, 'gemini', now), claude: tightest(data, 'other', now), gap: gap(data) };
   });
@@ -257,7 +257,7 @@ export function renderQuotaTable(entries, now, { width = 80, color = false, hint
     const oldest = times.length ? Math.min(...times) : NaN;
     if (Number.isFinite(oldest) && now - oldest > FRESH_MS) {
       if (!trouble.length) lines.push([['', '']]);
-      lines.push([[`cached ${formatShort(now - oldest)} ago · run accounts quota --refresh`, 'dim']]);
+      lines.push([[`cached ${formatShort(now - oldest)} ago · run agy-crew refresh`, 'dim']]);
     }
   }
   return paint(lines, color);

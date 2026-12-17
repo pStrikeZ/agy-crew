@@ -96,6 +96,8 @@ export const usageTimeoutMs = () => {
 /** A second refresh within this long of one that left accounts unfinished only
  *  asks for those accounts. */
 export const RETRY_WINDOW_MS = 3 * 60_000;
+/** Accounts not successfully refreshed within this long are refreshed by default. */
+export const STALE_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 /** This many failures in a row that are not the account's own end the run. */
 export const TRIP_AFTER = 2;
 const USAGE_OUTPUT_LIMIT = 64 * 1024;
@@ -238,16 +240,32 @@ function lastGood(previous) {
   return Object.keys(previous.pools || {}).length ? { refreshed_at: previous.refreshed_at, pools: previous.pools } : null;
 }
 
-/** Which accounts a `quota --refresh` should ask. Naming accounts always asks
- *  exactly those. Otherwise, when the previous refresh left accounts failed or
- *  unreached and ended less than RETRY_WINDOW_MS ago, only those are asked;
- *  after a complete refresh, or a long gap, everyone is. */
-export function planRefresh(pool, names, { explicit = false, now = Date.now() } = {}) {
+/** Whether `name` needs a refresh under the default `refresh` rule: never
+ *  successfully refreshed, last successful refresh at least STALE_REFRESH_MS
+ *  ago (7 days), or used since its last successful refresh. */
+export function needsRefresh(pool, name, now = Date.now()) {
+  const snap = pool.quota?.[name];
+  const goodAt = snap && !snap.error ? Date.parse(snap.refreshed_at) : Date.parse(snap?.last_good?.refreshed_at);
+  if (!Number.isFinite(goodAt) || now - goodAt >= STALE_REFRESH_MS) return true;
+  const account = pool.accounts?.find((a) => a.name === name);
+  const usedAt = account?.last_used_at ? Date.parse(account.last_used_at) : NaN;
+  return Number.isFinite(usedAt) && usedAt > goodAt;
+}
+
+/** Which accounts `refresh` should ask. Naming accounts (`explicit: true`)
+ *  always asks exactly those; `--all` (`all: true`) always asks everyone.
+ *  Otherwise, when the previous refresh left accounts failed or unreached and
+ *  ended less than RETRY_WINDOW_MS ago, only those are asked; else only
+ *  accounts used since their last refresh or not refreshed within 7 days. */
+export function planRefresh(pool, names, { explicit = false, all = false, now = Date.now() } = {}) {
+  if (explicit || all) return { targets: names, retry: false };
   const run = pool.quota_run;
   const age = run ? now - Date.parse(run.finished_at) : NaN;
-  if (explicit || !run?.pending?.length || !(age >= 0 && age < RETRY_WINDOW_MS)) return { targets: names, retry: false };
-  const pending = names.filter((n) => run.pending.includes(n));
-  return pending.length ? { targets: pending, retry: true } : { targets: names, retry: false };
+  if (run?.pending?.length && age >= 0 && age < RETRY_WINDOW_MS) {
+    const pending = names.filter((n) => run.pending.includes(n));
+    if (pending.length) return { targets: pending, retry: true };
+  }
+  return { targets: names.filter((n) => needsRefresh(pool, n, now)), retry: false };
 }
 
 /** Borrowers of a live credential loan. Reaps dead loans first, which puts

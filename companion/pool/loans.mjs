@@ -28,6 +28,8 @@ export function beginLoan(pool, { borrower, lender, jobId, pid = process.pid }) 
     throw error;
   }
   pool.loans.push(loan);
+  const lenderAccount = pool.accounts?.find((a) => a.name === lender);
+  if (lenderAccount) lenderAccount.last_used_at = loan.started_at;
   const lease = { pid, job_id: jobId || null, started_at: loan.started_at, loan_id: loan.id };
   pool.leases.push({ ...lease, id: randomUUID().slice(0, 8), account: lender, role: 'lender' });
   pool.leases.push({ ...lease, id: randomUUID().slice(0, 8), account: borrower, role: 'run' });

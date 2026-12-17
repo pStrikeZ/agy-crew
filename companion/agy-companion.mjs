@@ -34,7 +34,8 @@
  *                                   or coexist with upstream agy-staff
  *   uninstall [--hosts a,b | --all] [--json]
  *                                   remove only the links install created
- *   accounts <list|login|import|remove|enable|disable|parallel|cooldown|hold|quota>
+ *   refresh [<name>...] [--all] [--json]
+ *   accounts <list|login|import|remove|enable|disable|parallel|cooldown|hold>
  *                                   manage the pool of private agy logins
  *   _worker <job-id>                (internal) background job executor
  *
@@ -114,7 +115,7 @@ import { loadWorktreeJobs } from './worktrees.mjs';
 import { cmdCompletion, cmdComplete } from './completion.mjs';
 import { atomicJSON, runStreaming, processIdentity } from './stream-worker.mjs';
 import { withStateLock, replaceFile, readTextRetry } from './state-lock.mjs';
-import { cmdAccounts, cmdStart, poolSettingsFiles, refreshAfterUse } from './accounts.mjs';
+import { cmdAccounts, cmdRefresh, cmdStart, poolSettingsFiles, refreshAfterUse } from './accounts.mjs';
 import { refreshQuotaLater } from './pool/after-use.mjs';
 import { cmdOmp } from './omp.mjs';
 import { maybeNotifyUpdate, isInteractiveUpdateCheck } from './update-check.mjs';
@@ -450,7 +451,7 @@ function pidAlive(pid) {
 }
 
 const VALUE_FLAGS = new Set(['job', 'conversation', 'model', 'effort', 'timeout', 'restrict', 'prompt', 'prompt-file', 'hosts', 'account', 'family', 'home', 'pid', 'retry-at']);
-const BOOL_FLAGS = new Set(['continue', 'restricted', 'unrestricted', 'json', 'apply', 'dry-run', 'stdin', 'all', 'status', 'yes', 'refresh', 'borrow', 'no-follow', 'no-color', 'plain', 'no-mouse', 'here', 'no-completion']);
+const BOOL_FLAGS = new Set(['continue', 'restricted', 'unrestricted', 'json', 'apply', 'dry-run', 'stdin', 'all', 'status', 'yes', 'borrow', 'no-follow', 'no-color', 'plain', 'no-mouse', 'here', 'no-completion']);
 
 // Flags dropped in 0.2. They get their own error instead of falling through to
 // "unknown flag", so a 0.1 caller learns what replaced them.
@@ -2332,8 +2333,9 @@ Accounts
                                             run omp on one held pool account; installs
                                             the bundled omp extension for this run only
                                             and removes it when omp exits
+  refresh [<name>...] [--all] [--json]      refresh quota snapshots (accounts used since last
+                                            refresh or not refreshed in 7 days; --all forces all)
   accounts list [--json]                    accounts, state, quota and cooldowns
-  accounts quota [<name>...] [--refresh]    quota snapshots (--refresh asks Google)
   accounts login <name>                     browser sign-in (run it yourself, in a terminal)
   accounts import <name> --home <dir>       copy a token from a HOME-shaped directory
   accounts enable|disable <name>            include in or exclude from selection
@@ -2419,6 +2421,8 @@ async function main() {
       return cmdUninstall(opts);
     case 'completion':
       return cmdCompletion(opts);
+    case 'refresh':
+      return cmdRefresh(opts, { agyCommand });
     case 'accounts':
       return cmdAccounts(opts, { agyCommand, liveSettings: AGY_SETTINGS });
     case '_worker':

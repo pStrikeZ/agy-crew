@@ -263,10 +263,10 @@ review --prompt "Review the patch at /tmp/change.patch"
 
 | 命令 | 作用 |
 | --- | --- |
-| `accounts list [--json]` | 以对齐的纯文本表格显示。先是名称、邮箱、状态（`ready`、`busy n`、`held`、`cooling`、`needs login`、`disabled`）和相对形式的最近使用时间（`9m ago`、`never`），以及 `PARALLEL` 列（该账号的并发运行上限），账号池为空时附一行 `live`（`your own agy login, never pooled`），提示此时运行使用你自己的 agy 登录。随后是配额表，每个账号一行：`LAST`（上次使用：`now`、`12m`、`3h`、`2d`、`-`），接着是紧贴额度的账号名，然后是 `GEMINI 5H`、`7D`、`CLAUDE 5H`、`7D`。每个窗口是 13 列的格子：5 字符的线（粗线 `━` 为剩余，每 10% 半截 `╸`，细线 `─` 为已用；不满 99.5% 时绝不画满）、剩余百分比和距重置的时间，不带小数（`━━━╸─ 71%  2h`；分钟、小时或天）；满额（或重置时间已过）的窗口只画满线 `━━━━━`，没有的窗口显示暗色 `-`。`claude` 即 `pool.json` 里的 `other` 池。终端窄于 80 列、或账号名太长以致一行放不进（不在终端时按 80 列算）时，改为账号名一行、其下每个池一行。上次刷新失败、或被中途停止的刷新没有轮到的账号，显示它最后一份有数据的快照，并在 `LAST` 位置显示该数据的时效（`3h ago`），在 `accounts quota` 里沉到其他账号之下、彼此保持原顺序（`accounts quota` 对其余账号先分组：gemini 5H 和 claude 都有数字的在前（付费），其次是没有 claude 的（只有 gemini），最后是没有 gemini 5H 的（免费：只有 gemini 7D）；每组内 gemini 剩得多的在前（取两个窗口里较紧的那个），相同再比 claude；`accounts list` 保持账号顺序）；凭据被借出的账号显示 `in use`；被交互式 `start` 占着的账号行首标 `*`，且不会被挪到下面。每个失败在表下多一行说明（`! a  expired · run accounts login a`、`! b  timeout 20s`）。颜色（设了 `NO_COLOR` 或不在终端时关闭）：50% 及以上绿色，25–49% 不着色，10–24% 黄色，低于 10% 红色，满额窗口为暗绿，次要文字为暗色。不带 `--refresh` 时，如果最旧的健康快照超过十分钟，会多一行 `cached 3h ago · run accounts quota --refresh`；没有快照的账号显示 `not refreshed`。最后是 `COOLDOWNS` 部分，列出每个生效的冷却的家族和 `until <time> (in <duration>)`，没有冷却时省略。`--json` 额外给出每个账号的 `parallel` 上限 |
+| `accounts list [--json]` | 以对齐的纯文本表格显示。先是名称、邮箱、状态（`ready`、`busy n`、`held`、`cooling`、`needs login`、`disabled`）和相对形式的最近使用时间（`9m ago`、`never`），以及 `PARALLEL` 列（该账号的并发运行上限），账号池为空时附一行 `live`（`your own agy login, never pooled`），提示此时运行使用你自己的 agy 登录。随后是配额表，每个账号一行：`LAST`（上次使用：`now`、`12m`、`3h`、`2d`、`-`），接着是紧贴额度的账号名，然后是 `GEMINI 5H`、`7D`、`CLAUDE 5H`、`7D`。每个窗口是 13 列的格子：5 字符的线（粗线 `━` 为剩余，每 10% 半截 `╸`，细线 `─` 为已用；不满 99.5% 时绝不画满）、剩余百分比和距重置的时间，不带小数（`━━━╸─ 71%  2h`；分钟、小时或天）；满额（或重置时间已过）的窗口只画满线 `━━━━━`，没有的窗口显示暗色 `-`。`claude` 即 `pool.json` 里的 `other` 池。终端窄于 80 列、或账号名太长以致一行放不进（不在终端时按 80 列算）时，改为账号名一行、其下每个池一行。上次刷新失败、或被中途停止的刷新没有轮到的账号，显示它最后一份有数据的快照，并在 `LAST` 位置显示该数据的时效（`3h ago`），在 `refresh` 里沉到其他账号之下、彼此保持原顺序（`refresh` 对其余账号先分组：gemini 5H 和 claude 都有数字的在前（付费），其次是没有 claude 的（只有 gemini），最后是没有 gemini 5H 的（免费：只有 gemini 7D）；每组内 gemini 剩得多的在前（取两个窗口里较紧的那个），相同再比 claude；`accounts list` 保持账号顺序）；凭据被借出的账号显示 `in use`；被交互式 `start` 占着的账号行首标 `*`，且不会被挪到下面。每个失败在表下多一行说明（`! a  expired · run accounts login a`、`! b  timeout 20s`）。颜色（设了 `NO_COLOR` 或不在终端时关闭）：50% 及以上绿色，25–49% 不着色，10–24% 黄色，低于 10% 红色，满额窗口为暗绿，次要文字为暗色。在 `accounts list` 中，如果最旧的健康快照超过十分钟，会多一行 `cached 3h ago · run agy-crew refresh`；没有快照的账号显示 `not refreshed`。最后是 `COOLDOWNS` 部分，列出每个生效的冷却的家族和 `until <time> (in <duration>)`，没有冷却时省略。`--json` 额外给出每个账号的 `parallel` 上限 |
 | `accounts login <name>` | 交互式登录：添加新账号，或为已有账号重新登录。见[登录](#登录) |
 | `accounts import <name> --home <dir>` | 从已有的 HOME 形态目录复制令牌（存在时一并复制 `settings.json`），例如 agy-cli-manager 的账号目录（`~/.agy-cli-manager/accounts/<name>`）。邮箱和重复检查与登录相同；不接受 live 自己的 HOME |
-| `accounts quota [<name>...] [--refresh] [--json]` | 按缓存的快照显示上述配额表和 `COOLDOWNS` 部分（默认所有账号，也可指定名称）。加上 `--refresh` 会先让 agy 查询（`agy -p /usage`）。见[配额快照](#配额快照) |
+| `refresh [<name>...] [--all] [--json]` | 通过 `agy -p /usage` 刷新配额快照并显示配额表和 `COOLDOWNS` 部分。默认只刷新上次刷新以来用过的账号和 7 天内未刷新过的账号；`--all` 强制刷新全部账号；指定名称则只刷新指定账号。见[配额快照](#配额快照) |
 | `accounts enable <name>` / `accounts disable <name>` | 让账号加入或退出自动选择。已停用的账号也不会借出凭据 |
 | `accounts start-home [shared\|real]` | `start` 在哪个 HOME 里运行 agy。不带参数时显示当前值，未设置视为 `shared`。`start --real-home` / `--shared-home` 可对单次会话覆盖 |
 | `accounts parallel <name> [<n>]` | 一个账号同时可以被多少个由 agent（skill）发起的任务持有。不带 `<n>` 时显示当前上限；带上时设为 1–64，未设置视为 1。修改不要求账号空闲，也不会改动令牌。交互式 `start`/`omp` 仍独占账号；凭据处于借用中时该上限不生效 |
@@ -276,7 +276,7 @@ review --prompt "Review the patch at /tmp/change.patch"
 | `start [<name>] [--model <id>] [--real-home\|--shared-home] [-- <agy args>...]` | 在当前终端、当前目录下、默认在共享 home 中（也可用真正的 HOME）交互式运行 agy，使用 `<name>` 的凭据；不带账号名时使用某个有额度的空闲账号的凭据。见[交互式会话](#交互式会话) |
 | `omp --use-at-my-own-risk [<name>] [--family <f>] [-- <omp args>...]` | 用一个被持有的池账号运行 omp。该参数必填：自带 omp 扩展只在本次运行期间写入 `~/.omp/agent/extensions/agy-crew-omp.ts`，omp 退出时删除。`install` 不写该文件，也不会覆盖用户放在那里的文件 |
 | `accounts rename <old> <new>` | 重命名空闲账号：目录、冷却记录、配额快照和会话绑定一并迁移。账号处于租约或借用中、正在为共享会话出借凭据、或新名字已被占用或不合法时拒绝 |
-| `accounts refresh-email [<name>...] [--json]` | 从各账号的令牌文件重新读取邮箱（离线；可先跑 `accounts quota --refresh` 让 agy 续期令牌）并更新池记录。会报告 `updated`、`unchanged`、缺令牌、令牌里没有邮箱、或邮箱已被另一个账号占用（此时不改记录） |
+| `accounts refresh-email [<name>...] [--json]` | 从各账号的令牌文件重新读取邮箱（离线；可先跑 `agy-crew refresh` 让 agy 续期令牌）并更新池记录。会报告 `updated`、`unchanged`、缺令牌、令牌里没有邮箱、或邮箱已被另一个账号占用（此时不改记录） |
 | `accounts remove <name> [--yes]` | 不带 `--yes` 时只列出将被删除的内容并以 0 退出。带 `--yes` 才会删除账号目录、冷却记录、配额快照和会话绑定，并报告有多少个会话因此无法继续。账号正处于租约或借用中时会拒绝 |
 
 `--json` 输出机器可读的结果。这些命令成功时退出码为 0，出错时为 1。它们不会创建仓库内状态，因此可以在任意目录运行。
@@ -366,7 +366,7 @@ agy 始终运行在**共享 home**（`~/.agy-crew/shared/home`）中，这个 HO
 
 **出借方。** 带账号名时由该账号出借凭据。账号必须存在、已启用、已登录，且没有任何租约或借用（`in use`）。该模型家族正在冷却不会拒绝，因为交互式会话可以切换模型；冷却信息会作为提示输出到标准错误。`--` 之前，账号名后面只能跟 `--model`。不带账号名时，companion 按为任务挑选出借方的规则挑一个对该家族有额度的空闲账号（已启用、已登录、没有租约、借用或持有，该家族没有冷却、配额快照也未耗尽；额度最多的优先，其次是最久未用的）；没有账号可以出借时，`start` 在启动 agy 之前就会拒绝，并列出各账号的状态。出借方的凭据和 Cloud Code 项目 ID 会复制进共享 home。agy 退出时，凭据（agy 可能已刷新过）放回该账号；如果它已变成另一个邮箱的凭据（例如在 agy 里重新登录过），则不放回。此后共享 home 不保留凭据，直到下一次会话。
 
-**同一时间只有一份凭据。** 共享会话运行期间再执行 `start` 会加入该会话、使用同一份凭据，因为一个 HOME 只能放一份凭据；最后一个退出时凭据才放回。加入行不通时会在启动 agy 之前被拒绝：`start <name>` 指定了另一个账号，或不带账号名的 `start` 所请求的家族在当前账号上没有额度。拒绝信息会给出正在运行的会话的 pid；退出所有共享 agy 后再启动即可。`start <name>` 指定的正是当前账号时，即使它在冷却也会加入，并给出提示。交互式会话中遇到的额度错误不会记为冷却；如果担心下次又挑中同一个账号，先运行 `accounts quota --refresh` 再启动。
+**同一时间只有一份凭据。** 共享会话运行期间再执行 `start` 会加入该会话、使用同一份凭据，因为一个 HOME 只能放一份凭据；最后一个退出时凭据才放回。加入行不通时会在启动 agy 之前被拒绝：`start <name>` 指定了另一个账号，或不带账号名的 `start` 所请求的家族在当前账号上没有额度。拒绝信息会给出正在运行的会话的 pid；退出所有共享 agy 后再启动即可。`start <name>` 指定的正是当前账号时，即使它在冷却也会加入，并给出提示。交互式会话中遇到的额度错误不会记为冷却；如果担心下次又挑中同一个账号，先运行 `agy-crew refresh` 再启动。
 
 **状态栏与额度。** agy 每次重绘状态栏时都会带上当前登录账号的额度，`start` 会把它收集起来。agy 启动时带上 `--settings`（agy 只在本次会话里把它叠加在 `settings.json` 之上），把 `statusLine` 换成 `companion/statusline.mjs`；不写任何设置文件。会话原本的状态栏（`--` 之后给的 `--settings` 优先，否则取会话 HOME 的 `settings.json`）无论是哪个工具，都照常在它后面工作：每次重绘拿到同一份数据，它的输出和退出码就是状态栏。没有配置状态栏时，agy 自带的那一行保留，叠在什么都不输出的转发入口下面。每份数据里的额度（`gemini-5h`、`gemini-weekly`、`3p-5h`、`3p-weekly`）会存为出借凭据账号的快照，标记 `source: "statusline"`；以下情况不存：数据里的 `email` 属于别的账号、该账号的令牌正借给别人、`/usage` 的读数不到一分钟、或一分钟内数值没有变化。agy 报的数字可能落后一轮，所以这种读数不会清除冷却，也不会在重置之前把额度错误清空的窗口填回来。重绘时最多等 300 毫秒的池锁，拿不到就这次不存。状态栏不是命令类型、或 `--settings` 读不了时不做处理；`AGY_CREW_STATUSLINE=0` 可关闭。与新账号一样，live `settings.json` 中的权限规则会复制进共享 home 一次；共享 home 存在后，`setup --apply` 也会处理它。
 
@@ -374,7 +374,7 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
 
 ### 配额快照
 
-不带 `--refresh` 的 `accounts quota` 只显示缓存内容和当前的冷却。带上 `--refresh` 时，会逐个账号让 agy 自己去查（从不并发，避免同一台机器同时查询多个 Google 账号）。账号池不会直接连 Google：
+`accounts list` 显示缓存的配额快照和当前的冷却。`agy-crew refresh` 会逐个账号让 agy 自己去查（从不并发，避免同一台机器同时查询多个 Google 账号），默认只查上次成功刷新以来用过的和 7 天内未刷新过的账号，`--all` 强制刷新全部，指定账号名则只查指定账号。账号池不会直接连 Google：
 
 1. 读取令牌；没有访问令牌的账号直接记为错误，不会运行 agy。
 2. 用该账号的环境运行 `agy -p /usage --output-format json --log-file <账号目录>/usage.log`，工作目录为它的 home（超时 20 秒）。令牌快过期时由 agy 自己续期并向服务商查询。只有日志里出现 `Using file-based token storage` 才采信这份报告；否则 agy 可能读了各 HOME 共用的系统钥匙串，那里可能是别的账号的凭据。
@@ -385,11 +385,11 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
 
 进度输出到标准错误，且只在终端中：一行会原地改写的状态，如 `⠋ 4/9  ksu · 2.4s`（之后追加 `retry`，以及到目前为止的失败数 `!n`）。每个账号的计时都从零重新开始，到超时的一半变黄，到 80% 变红，运行结束时整行擦除。不在终端时那里不输出任何内容，失败见表格。
 
-账号自身的失败（`auth`、`no_token`）不会中止运行。其他类型的失败（超时、agy 启动不了、读不懂的报告）连续出现两次就会结束运行，输出 `✗ 2 timeouts in a row · stopped at 5/9 · 4 left on cache`，因为剩下的账号只会等同一个故障；没轮到的账号保留原来的快照。Ctrl+C 以同样方式结束，命令以退出码 130 退出。失败的和没轮到的账号记录在 `pool.json` 的 `quota_run.pending` 中。在这样的一轮之后 3 分钟内，不带账号名的 `--refresh` 只查这些账号；上一轮完整结束或间隔更久则查所有账号。指定账号名时只查指定的账号，并保留仍然欠着的。
+账号自身的失败（`auth`、`no_token`）不会中止运行。其他类型的失败（超时、agy 启动不了、读不懂的报告）连续出现两次就会结束运行，输出 `✗ 2 timeouts in a row · stopped at 5/9 · 4 left on cache`，因为剩下的账号只会等同一个故障；没轮到的账号保留原来的快照。Ctrl+C 以同样方式结束，命令以退出码 130 退出。失败的和没轮到的账号记录在 `pool.json` 的 `quota_run.pending` 中。在这样的一轮之后 3 分钟内，不带账号名和 `--all` 的 `refresh` 只查这些账号；上一轮完整结束或间隔更久则只查上次刷新以来用过的和 7 天内未刷新过的账号（`--all` 强制查所有账号）。指定账号名时只查指定的账号，并保留仍然欠着的。
 
 如果刷新后某个配额池的剩余量大于 0，该账号在此池内各模型家族的冷却会被清除。令牌不会被打印。整台机器同一时间只跑一个 `agy -p /usage`，无论由谁发起：每查一个账号都要先拿到池目录里的 `quota-usage.lock`，别人持有时就等它释放。持有者进程已退出、或锁已存在超过五分钟（远超任何一次 `/usage` 的耗时）时，锁会被接管。
 
-**账号池自己获得的额度信息。** 除了 `accounts quota --refresh`，还有两处会更新快照：
+**账号池自己获得的额度信息。** 除了 `agy-crew refresh`，还有两处会更新快照：
 
 - 额度错误会被记下来，无论是运行时撞上的，还是通过 `accounts cooldown record` 上报的。`Individual quota reached` 不说明是哪个窗口，所以按重置时间判断：五小时以内算 5 小时窗口，更远的算周窗口。该窗口在凭据出错的那个账号的快照里记为 `{ remaining: 0, reset_at, observed_at, source: "quota_exhausted" }`（上次刷新失败时也写进它的 `last_good`）；另一个窗口保留原读数，`refreshed_at` 不变。没有 `Resets in` 的错误只记冷却。
 - 走账号池且成功完成的运行，会在一个脱离的后台进程里，为发出请求的那份凭据所属账号跑一次 `agy -p /usage`：借用凭据时就是出借方，因为借用方本身已经用光。运行不会等它。账号已禁用、需要重新登录，或者运行结束后已有一次刷新拿到了数据时跳过。`/usage` 不开启对话轮次，不消耗额度。
@@ -405,7 +405,7 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
 | --- | --- |
 | `AGY_CREW_ACCOUNT` | `--account` 的默认值（`auto`、`live` 或账号名） |
 | `AGY_CREW_HOME` | 移动全局目录 `~/.agy-crew/`，其中包括账号池及各账号。用账号池账号运行的每个 agy（后台任务、`start`、额度刷新）都会被设上当前使用的目录，因为它的 HOME 是账号自己的或共享的 home：由它再调用的 agy-crew（例如 `start` 会话里的 skill）也能找到同一个账号池 |
-| `AGY_CREW_USAGE_TIMEOUT_MS` | `accounts quota --refresh` 等待每次 `agy -p /usage` 的毫秒数（默认 20000） |
+| `AGY_CREW_USAGE_TIMEOUT_MS` | `refresh` 等待每次 `agy -p /usage` 的毫秒数（默认 20000） |
 | `AGY_CREW_STATUSLINE` | 设为 `0` 时，`start` 启动的会话不接转发入口，也就不收集额度 |
 | `AGY_CREW_QUOTA_AFTER_USE` | 设为 `0` 时，走账号池完成的运行和结束的 hold 不再刷新所用账号的额度 |
 | `AGY_CREW_NO_UPDATE_CHECK` | 设为 `1` 可关闭交互式 `start` / 全屏 `inspect` 的每日 npm 更新检查 |
@@ -423,7 +423,7 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
   update-check.json              每日 npm 更新检查缓存（latest、checked_at、notified_version）
 ```
 
-`pool.json` 包含 `accounts`（添加顺序是最后的排序依据）、`cooldowns`（键为 `<name>|<配额池>`）、`leases`、`conversations`（会话 ID 到账号的映射）、`loans`、`quota` 快照，以及 `quota_run`（上一次 `quota --refresh` 何时结束、还欠着哪些账号）。写入是原子的，并且加锁。文件不存在等同于空池；文件损坏会报错，不会被自动重置；`schema` 比当前版本新时会拒绝使用（`pool.json was written by a newer agy-crew`）。
+`pool.json` 包含 `accounts`（添加顺序是最后的排序依据）、`cooldowns`（键为 `<name>|<配额池>`）、`leases`、`conversations`（会话 ID 到账号的映射）、`loans`、`quota` 快照，以及 `quota_run`（上一次 `refresh` 何时结束、还欠着哪些账号）。写入是原子的，并且加锁。文件不存在等同于空池；文件损坏会报错，不会被自动重置；`schema` 比当前版本新时会拒绝使用（`pool.json was written by a newer agy-crew`）。
 
 ### 设置与 `setup --apply`
 
@@ -676,7 +676,7 @@ Claude Code 和 Codex 按版本号缓存插件，例如 `cache/agy-crew/agy-crew
 
 Pi 的 Git 安装跟随所配置的分支或引用，本地路径安装则直接读取检出目录。没有固定版本的 Git 安装可以运行 `pi update --extension git:github.com/pStrikeZ/agy-crew`，然后在 Pi 中执行 `/reload`。
 
-用户交互运行 `agy-crew start`、全屏 `agy-crew inspect`，或查看 `accounts list` / `accounts quota` 表格时，每 24 小时最多查询一次 npm registry；发现新版本会打印一行提示。候选调用必须 stdin 和 stdout 都是 TTY，且环境中没有已知的 coding harness 标记；skill 发起的命令因此完全跳过检查。详见上方的 `AGY_CREW_NO_UPDATE_CHECK`。
+用户交互运行 `agy-crew start`、全屏 `agy-crew inspect`、`agy-crew refresh`，或查看 `accounts list` 表格时，每 24 小时最多查询一次 npm registry；发现新版本会打印一行提示。候选调用必须 stdin 和 stdout 都是 TTY，且环境中没有已知的 coding harness 标记；skill 发起的命令因此完全跳过检查。详见上方的 `AGY_CREW_NO_UPDATE_CHECK`。
 
 本地开发时，在检出目录运行 `npm run generate:pi`，再执行 `/reload` 即可加载技能修改，无需先推送到远端。
 

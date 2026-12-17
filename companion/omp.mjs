@@ -97,7 +97,7 @@ function chooseForOmp(pool, requested, family, now) {
   const name = chooseLender(pool, { family, now });
   if (!name) {
     return {
-      refused: `no pool account is idle with ${family} quota; see \`${PRODUCT} accounts list\` and \`accounts quota\``,
+      refused: `no pool account is idle with ${family} quota; see \`${PRODUCT} accounts list\` or run \`${PRODUCT} refresh\``,
     };
   }
   return { name, email: findAccount(pool, name)?.email || null };

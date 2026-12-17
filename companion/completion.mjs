@@ -27,6 +27,7 @@ const COMMANDS = {
   install: { flags: ['--hosts', '--all', '--dry-run', '--status', '--json', '--no-completion'] },
   uninstall: { flags: ['--hosts', '--all', '--dry-run', '--json'] },
   start: { args: ['account'], flags: ['--model', '--real-home', '--shared-home', '--help'], dashdash: true },
+  refresh: { args: ['account*'], flags: ['--all', '--json'] },
   omp: { args: ['account'], flags: ['--use-at-my-own-risk', '--family', '--help'], dashdash: true },
   completion: { args: ['shell'], flags: [] },
   version: { flags: [] }, help: { flags: [] },
@@ -43,7 +44,6 @@ const ACCOUNTS = {
   disable: { args: ['account'], flags: [] },
   parallel: { args: ['account', 'n'], flags: [] },
   'start-home': { args: ['starthome'], flags: [] },
-  quota: { args: ['account*'], flags: ['--refresh', '--json'] },
   cooldown: { sub: { clear: { args: ['account'], flags: ['--family'] }, record: { args: ['account'], flags: ['--family', '--retry-at'] } } },
   hold: { sub: { acquire: { args: ['account'], flags: ['--pid', '--family', '--borrow', '--json'] }, release: { args: [], flags: ['--json'] } } },
 };

@@ -43,8 +43,9 @@ test('the interactive gate accepts start, inspect, and human account tables', ()
   assert.equal(isInteractiveUpdateCheck('inspect', [], tty), true);
   assert.equal(isInteractiveUpdateCheck('inspect', ['--plain'], tty), false);
   assert.equal(isInteractiveUpdateCheck('inspect', ['--no-follow'], tty), false);
+  assert.equal(isInteractiveUpdateCheck('refresh', [], tty), true);
+  assert.equal(isInteractiveUpdateCheck('refresh', ['--json'], tty), false);
   assert.equal(isInteractiveUpdateCheck('accounts', ['list'], tty), true);
-  assert.equal(isInteractiveUpdateCheck('accounts', ['quota'], tty), true);
   assert.equal(isInteractiveUpdateCheck('accounts', ['list', '--json'], tty), false);
 
   // Agent skill commands never qualify, even in a terminal.

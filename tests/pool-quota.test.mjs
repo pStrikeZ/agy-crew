@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { COMPANION, FAKE_AGY, run, sandbox } from './helpers.mjs';
 import { globalHomeOf } from './pool-helpers.mjs';
 import { accountHomeOf, readPool, runAsync, seedPool, tokenFileOf, tokenJson, writePool } from './pool-helpers.mjs';
-import { RETRY_WINDOW_MS, planRefresh, warmUp } from '../companion/pool/quota.mjs';
+import { RETRY_WINDOW_MS, STALE_REFRESH_MS, planRefresh, warmUp } from '../companion/pool/quota.mjs';
 import { refreshProgress } from '../companion/accounts.mjs';
 
 const bucket = (id, window, remaining_fraction, reset_time) => ({ id, name: id, window, remaining_fraction, reset_time });
@@ -17,7 +17,7 @@ const USAGE = [
 ];
 const usageEnv = (groups) => ({ FAKE_AGY_USAGE: JSON.stringify(groups) });
 
-test('quota --refresh stores snapshots from agy /usage, clears recovered cooldowns, and never prints tokens', async () => {
+test('refresh stores snapshots from agy /usage, clears recovered cooldowns, and never prints tokens', async () => {
   const sb = sandbox('pool-quota');
   seedPool(sb, [{ name: 'a', email: 'a@x' }], (p) => {
     p.cooldowns[`a|gemini`] = { retry_at: new Date(Date.now() + 3600_000).toISOString() };
@@ -25,7 +25,7 @@ test('quota --refresh stores snapshots from agy /usage, clears recovered cooldow
   });
   const envFile = path.join(sb.root, 'usage-env.jsonl');
   const cwdFile = path.join(sb.root, 'usage-cwd');
-  const r = await runAsync(sb, ['accounts', 'quota', '--refresh', '--json'], { ...usageEnv(USAGE), FAKE_AGY_ENV_FILE: envFile, FAKE_AGY_CWD_FILE: cwdFile });
+  const r = await runAsync(sb, ['refresh', '--json'], { ...usageEnv(USAGE), FAKE_AGY_ENV_FILE: envFile, FAKE_AGY_CWD_FILE: cwdFile });
   assert.equal(r.code, 0, r.stderr);
   assert.ok(!r.stdout.includes('fake-access') && !r.stderr.includes('fake-access'));
   const argv = JSON.parse(fs.readFileSync(sb.argvFile, 'utf8').trim().split('\n').at(-1));
@@ -43,14 +43,13 @@ test('quota --refresh stores snapshots from agy /usage, clears recovered cooldow
   assert.equal(snapshot.pools.other.short.remaining, 0.9);
   assert.deepEqual(readPool(sb).cooldowns, {}, 'quota left in both pools clears the cooldowns');
 
-  const cached = run(sb, ['accounts', 'quota']);
-  assert.equal(cached.code, 0);
-  assert.match(cached.stdout, /━──── 25% 99d  ━━╸── 50% 99d  ━━━━╸ 90% 99d {6}-/);
   const listed = run(sb, ['accounts', 'list']);
-  assert.match(listed.stdout, /━━━━╸ 90% 99d/);
+  assert.equal(listed.code, 0);
+  assert.match(listed.stdout, /━──── 25% 99d  ━━╸── 50% 99d  ━━━━╸ 90% 99d {6}-/);
+  assert.equal(run(sb, ['accounts', 'quota']).code, 1, 'accounts quota command was removed');
 });
 
-test('quota --refresh leaves a borrower alone while its token is on loan, so it never reports the lender quota', async () => {
+test('refresh leaves a borrower alone while its token is on loan, so it never reports the lender quota', async () => {
   const sb = sandbox('pool-quota-loan');
   const stale = { refreshed_at: '2026-01-01T00:00:00.000Z', error: null,
     pools: { gemini: { short: { remaining: 0, reset_at: '2031-01-01T05:00:00.000Z' } } } };
@@ -67,7 +66,7 @@ test('quota --refresh leaves a borrower alone while its token is on loan, so it 
   writePool(sb, pool);
   const envFile = path.join(sb.root, 'loan-env.jsonl');
   const lenderQuota = [{ name: 'Gemini Models', buckets: [bucket('gemini-5h', '5h', 0.9, '2031-01-01T05:00:00Z')] }];
-  const r = await runAsync(sb, ['accounts', 'quota', '--refresh'], { ...usageEnv(lenderQuota), FAKE_AGY_ENV_FILE: envFile });
+  const r = await runAsync(sb, ['refresh'], { ...usageEnv(lenderQuota), FAKE_AGY_ENV_FILE: envFile });
   assert.equal(r.code, 0, r.stderr);
   const after = readPool(sb);
   assert.deepEqual(after.quota.a, stale, 'the borrower keeps its last real snapshot');
@@ -83,7 +82,7 @@ test('an empty gemini window keeps auto selection away from the account until it
   const sb = sandbox('pool-quota-exhausted');
   seedPool(sb, [{ name: 'a', email: 'a@x' }, { name: 'b', email: 'b@x' }]);
   const empty = [{ name: 'Gemini Models', buckets: [bucket('gemini-5h', '5h', 0, '2031-01-01T05:00:00Z')] }];
-  const r = await runAsync(sb, ['accounts', 'quota', 'a', '--refresh'], usageEnv(empty));
+  const r = await runAsync(sb, ['refresh', 'a'], usageEnv(empty));
   assert.equal(r.code, 0, r.stderr);
   const envFile = path.join(sb.root, 'env.jsonl');
   assert.equal(run(sb, ['ask', '--prompt', 'hi'], { FAKE_AGY_ENV_FILE: envFile }).code, 0);
@@ -93,7 +92,7 @@ test('an empty gemini window keeps auto selection away from the account until it
 test('a signed-out agy marks the account as needing login', async () => {
   const sb = sandbox('pool-quota-auth');
   seedPool(sb, [{ name: 'a', email: 'a@x' }]);
-  const r = await runAsync(sb, ['accounts', 'quota', '--refresh', '--json'], { FAKE_AGY_USAGE_AUTH_FAIL: '1' });
+  const r = await runAsync(sb, ['refresh', '--json'], { FAKE_AGY_USAGE_AUTH_FAIL: '1' });
   assert.equal(r.code, 0, r.stderr);
   const pool = readPool(sb);
   assert.match(pool.quota.a.error, /authentication failed/);
@@ -106,7 +105,7 @@ test('a signed-out agy marks the account as needing login', async () => {
 test('a report that did not come from file-backed token storage is refused, since it could be another account\'s', async () => {
   const sb = sandbox('pool-quota-keyring');
   seedPool(sb, [{ name: 'a', email: 'a@x' }]);
-  const r = await runAsync(sb, ['accounts', 'quota', '--refresh', '--json'], { ...usageEnv(USAGE), FAKE_AGY_USAGE_KEYRING: '1' });
+  const r = await runAsync(sb, ['refresh', '--json'], { ...usageEnv(USAGE), FAKE_AGY_USAGE_KEYRING: '1' });
   assert.equal(r.code, 0, r.stderr);
   const pool = readPool(sb);
   assert.match(pool.quota.a.error, /file-based token storage/);
@@ -115,10 +114,10 @@ test('a report that did not come from file-backed token storage is refused, sinc
   assert.equal(pool.accounts[0].auth_error_at, null, 'not a login problem');
 });
 
-test('quota for an unknown account is an error', () => {
+test('refresh for an unknown account is an error', () => {
   const sb = sandbox('pool-quota-unknown');
   seedPool(sb, [{ name: 'a', email: 'a@x' }]);
-  const r = run(sb, ['accounts', 'quota', 'ghost']);
+  const r = run(sb, ['refresh', 'ghost']);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /unknown account "ghost"/);
 });
@@ -130,16 +129,16 @@ const askedHomes = (sb, file) => (fs.existsSync(file) ? fs.readFileSync(file, 'u
 test('a failed refresh keeps the last good data for display, but dispatch sees no numbers for it', async () => {
   const sb = sandbox('pool-quota-lastgood');
   seedPool(sb, [{ name: 'a', email: 'a@x' }]);
-  assert.equal((await runAsync(sb, ['accounts', 'quota', '--refresh'], usageEnv(USAGE))).code, 0);
+  assert.equal((await runAsync(sb, ['refresh'], usageEnv(USAGE))).code, 0);
   const good = readPool(sb).quota.a;
-  const failed = await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_AUTH_FAIL: '1' });
+  const failed = await runAsync(sb, ['refresh', '--all'], { FAKE_AGY_USAGE_AUTH_FAIL: '1' });
   assert.equal(failed.code, 0, failed.stderr);
   const snap = readPool(sb).quota.a;
   assert.deepEqual(snap.pools, {}, 'selection reads pools, so it sees no stale numbers');
   assert.deepEqual(snap.last_good, { refreshed_at: good.refreshed_at, pools: good.pools });
   assert.match(failed.stdout, /^! \d+m ago a +━──── 25%/m, 'the table still shows the old data, marked with its age');
   assert.match(failed.stdout, /^! a {2}expired · run accounts login a$/m);
-  await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_AUTH_FAIL: '1' });
+  await runAsync(sb, ['refresh', '--all'], { FAKE_AGY_USAGE_AUTH_FAIL: '1' });
   assert.deepEqual(readPool(sb).quota.a.last_good.pools, good.pools, 'a second failure still points at the last good data');
 });
 
@@ -147,7 +146,7 @@ test('two failures in a row that are not the account\'s own stop the run and lea
   const sb = sandbox('pool-quota-trip');
   const before = { refreshed_at: new Date(Date.now() - 3 * 3600_000).toISOString(), error: null, pools: { gemini: { short: { remaining: 0.5, reset_at: '2031-01-01T05:00:00.000Z' } } } };
   seedPool(sb, accounts4, (p) => { p.quota.d = before; });
-  const r = await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', ...FAST_TIMEOUT });
+  const r = await runAsync(sb, ['refresh', '--all'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', ...FAST_TIMEOUT });
   assert.equal(r.code, 0, r.stderr);
   const pool = readPool(sb);
   assert.equal(pool.quota.a.error, null);
@@ -164,7 +163,7 @@ test('a signed-out account does not stop the run, and an answer in between reset
   const sb = sandbox('pool-quota-continue');
   seedPool(sb, accounts4);
   const envFile = path.join(sb.root, 'asked.jsonl');
-  const auth = await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_AUTH_FAIL: '1', FAKE_AGY_ENV_FILE: envFile });
+  const auth = await runAsync(sb, ['refresh'], { FAKE_AGY_USAGE_AUTH_FAIL: '1', FAKE_AGY_ENV_FILE: envFile });
   assert.equal(auth.code, 0, auth.stderr);
   assert.deepEqual(askedHomes(sb, envFile), ['a', 'b', 'c', 'd'], 'every account was asked');
   const pool = readPool(sb);
@@ -172,70 +171,104 @@ test('a signed-out account does not stop the run, and an answer in between reset
   assert.doesNotMatch(auth.stdout, /stopped at/);
   const sb2 = sandbox('pool-quota-streak');
   seedPool(sb2, accounts4);
-  const mixed = await runAsync(sb2, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_HANG: 'a@x,c@x', FAKE_AGY_USAGE_AUTH_FAIL: 'b@x', ...FAST_TIMEOUT });
+  const mixed = await runAsync(sb2, ['refresh'], { FAKE_AGY_USAGE_HANG: 'a@x,c@x', FAKE_AGY_USAGE_AUTH_FAIL: 'b@x', ...FAST_TIMEOUT });
   assert.equal(mixed.code, 0, mixed.stderr);
   const p2 = readPool(sb2);
   assert.deepEqual(['a', 'b', 'c', 'd'].map((n) => p2.quota[n]?.error_kind), ['timeout', 'auth', 'timeout', null]);
   assert.doesNotMatch(mixed.stdout, /stopped at/);
 });
 
-test('a refresh soon after one that left accounts unfinished asks only those; otherwise it asks everyone', async () => {
+test('a refresh soon after one that left accounts unfinished asks only those; once fresh, only --all asks everyone', async () => {
   const sb = sandbox('pool-quota-retry');
   seedPool(sb, accounts4);
   const first = path.join(sb.root, 'first.jsonl');
-  await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', FAKE_AGY_ENV_FILE: first, ...FAST_TIMEOUT });
+  await runAsync(sb, ['refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', FAKE_AGY_ENV_FILE: first, ...FAST_TIMEOUT });
   assert.deepEqual(askedHomes(sb, first), ['a', 'b', 'c']);
   const second = path.join(sb.root, 'second.jsonl');
-  const r2 = await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_ENV_FILE: second });
+  const r2 = await runAsync(sb, ['refresh'], { FAKE_AGY_ENV_FILE: second });
   assert.equal(r2.code, 0, r2.stderr);
   assert.deepEqual(askedHomes(sb, second), ['b', 'c', 'd'], 'only what was left over');
   assert.deepEqual(readPool(sb).quota_run.pending, []);
   assert.match(r2.stdout, /^ +LAST/m, 'the whole table is still printed');
   assert.equal(r2.stdout.split('\n').filter((l) => /^. \S+ +[abcd] /.test(l)).length, 4);
   const third = path.join(sb.root, 'third.jsonl');
-  await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_ENV_FILE: third });
-  assert.deepEqual(askedHomes(sb, third), ['a', 'b', 'c', 'd'], 'after a complete refresh everyone is asked again');
+  const r3 = await runAsync(sb, ['refresh'], { FAKE_AGY_ENV_FILE: third });
+  assert.equal(r3.code, 0, r3.stderr);
+  assert.deepEqual(askedHomes(sb, third), [], 'after a complete refresh, fresh unused accounts are skipped');
+  assert.match(r3.stdout, /all accounts up to date/);
+  const fourth = path.join(sb.root, 'fourth.jsonl');
+  await runAsync(sb, ['refresh', '--all'], { FAKE_AGY_ENV_FILE: fourth });
+  assert.deepEqual(askedHomes(sb, fourth), ['a', 'b', 'c', 'd'], '--all forces every account');
 });
 
-test('naming accounts, or waiting past the retry window, asks exactly the named accounts or everyone', async () => {
+test('default refresh asks only accounts used since last refresh or not refreshed in 7 days', async () => {
+  const sb = sandbox('pool-quota-selective');
+  const now = Date.now();
+  const snap = (agoMs) => ({ refreshed_at: new Date(now - agoMs).toISOString(), error: null, error_kind: null,
+    pools: { gemini: { short: { remaining: 0.8, reset_at: '2031-01-01T05:00:00.000Z' } } } });
+  seedPool(sb, [
+    { name: 'fresh', email: 'fresh@x' },
+    { name: 'used', email: 'used@x' },
+    { name: 'stale', email: 'stale@x' },
+    { name: 'never', email: 'never@x' },
+  ], (p) => {
+    p.quota.fresh = snap(60 * 60_000);
+    p.accounts.find((a) => a.name === 'fresh').last_used_at = new Date(now - 2 * 60 * 60_000).toISOString();
+    p.quota.used = snap(2 * 60 * 60_000);
+    p.accounts.find((a) => a.name === 'used').last_used_at = new Date(now - 30 * 60_000).toISOString();
+    p.quota.stale = snap(STALE_REFRESH_MS + 60_000);
+  });
+  const asked = path.join(sb.root, 'selective.jsonl');
+  const r = await runAsync(sb, ['refresh'], { FAKE_AGY_ENV_FILE: asked });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(askedHomes(sb, asked), ['used', 'stale', 'never'], 'fresh unused account is skipped');
+  const again = path.join(sb.root, 'again.jsonl');
+  await runAsync(sb, ['refresh'], { FAKE_AGY_ENV_FILE: again });
+  assert.deepEqual(askedHomes(sb, again), [], 'now all four are up to date');
+  const forced = path.join(sb.root, 'forced.jsonl');
+  await runAsync(sb, ['refresh', '--all'], { FAKE_AGY_ENV_FILE: forced });
+  assert.deepEqual(askedHomes(sb, forced), ['fresh', 'used', 'stale', 'never']);
+});
+
+test('naming accounts, or waiting past the retry window, asks exactly the named accounts or due accounts', async () => {
   const sb = sandbox('pool-quota-retry-edges');
   seedPool(sb, accounts4);
-  await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', ...FAST_TIMEOUT });
+  await runAsync(sb, ['refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', ...FAST_TIMEOUT });
   const named = path.join(sb.root, 'named.jsonl');
-  await runAsync(sb, ['accounts', 'quota', 'a', '--refresh'], { FAKE_AGY_ENV_FILE: named });
+  await runAsync(sb, ['refresh', 'a'], { FAKE_AGY_ENV_FILE: named });
   assert.deepEqual(askedHomes(sb, named), ['a']);
   assert.deepEqual(readPool(sb).quota_run.pending, ['b', 'c', 'd'], 'a named refresh does not clear what is still owed');
   const pool = readPool(sb);
   pool.quota_run.finished_at = new Date(Date.now() - RETRY_WINDOW_MS - 1000).toISOString();
   writePool(sb, pool);
   const late = path.join(sb.root, 'late.jsonl');
-  await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_ENV_FILE: late });
-  assert.deepEqual(askedHomes(sb, late), ['a', 'b', 'c', 'd']);
+  await runAsync(sb, ['refresh'], { FAKE_AGY_ENV_FILE: late });
+  assert.deepEqual(askedHomes(sb, late), ['b', 'c', 'd'], 'a succeeded recently and was not used, so only unrefreshed/failed accounts are asked');
 });
 
 test('naming accounts never starts, extends or hijacks the retry window', async () => {
   const sb = sandbox('pool-quota-named-window');
   seedPool(sb, accounts4);
-  await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', ...FAST_TIMEOUT });
+  await runAsync(sb, ['refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', ...FAST_TIMEOUT });
   const pool = readPool(sb);
   pool.quota_run.finished_at = new Date(Date.now() - RETRY_WINDOW_MS - 60_000).toISOString();
   writePool(sb, pool);
-  await runAsync(sb, ['accounts', 'quota', 'a', '--refresh']);
+  await runAsync(sb, ['refresh', 'a']);
   const asked = path.join(sb.root, 'all.jsonl');
-  await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_ENV_FILE: asked });
+  await runAsync(sb, ['refresh', '--all'], { FAKE_AGY_ENV_FILE: asked });
   assert.deepEqual(askedHomes(sb, asked), ['a', 'b', 'c', 'd'], 'an expired list is not revived by a named refresh');
   const sb2 = sandbox('pool-quota-named-fail');
   seedPool(sb2, accounts4);
-  await runAsync(sb2, ['accounts', 'quota', 'a', '--refresh'], { FAKE_AGY_USAGE_AUTH_FAIL: 'a@x' });
+  await runAsync(sb2, ['refresh', 'a'], { FAKE_AGY_USAGE_AUTH_FAIL: 'a@x' });
   const all = path.join(sb2.root, 'all.jsonl');
-  await runAsync(sb2, ['accounts', 'quota', '--refresh'], { FAKE_AGY_ENV_FILE: all });
+  await runAsync(sb2, ['refresh'], { FAKE_AGY_ENV_FILE: all });
   assert.deepEqual(askedHomes(sb2, all), ['a', 'b', 'c', 'd'], 'a failed named refresh does not narrow the next full one');
 });
 
 test('rename and remove keep quota_run.pending in step with the accounts', async () => {
   const sb = sandbox('pool-quota-pending-names');
   seedPool(sb, accounts4);
-  await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', ...FAST_TIMEOUT });
+  await runAsync(sb, ['refresh'], { FAKE_AGY_USAGE_HANG: 'b@x,c@x', ...FAST_TIMEOUT });
   assert.equal(run(sb, ['accounts', 'rename', 'd', 'delta']).code, 0);
   assert.deepEqual(readPool(sb).quota_run.pending, ['b', 'c', 'delta']);
   assert.equal(run(sb, ['accounts', 'remove', 'c', '--yes']).code, 0);
@@ -245,19 +278,19 @@ test('rename and remove keep quota_run.pending in step with the accounts', async
 test('a mixed streak is called failures, a missing token never resets it, and a repeated name is asked once', async () => {
   const sb = sandbox('pool-quota-mixed');
   seedPool(sb, accounts4);
-  const mixed = await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_KEYRING: 'a@x', FAKE_AGY_USAGE_HANG: 'b@x', ...FAST_TIMEOUT });
+  const mixed = await runAsync(sb, ['refresh'], { FAKE_AGY_USAGE_KEYRING: 'a@x', FAKE_AGY_USAGE_HANG: 'b@x', ...FAST_TIMEOUT });
   assert.match(mixed.stdout, /^✗ 2 failures in a row · stopped at 2\/4 · 2 left on cache$/m);
   const sb2 = sandbox('pool-quota-notoken');
   seedPool(sb2, accounts4);
   fs.rmSync(tokenFileOf(sb2, 'b'));
-  const noToken = await runAsync(sb2, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_HANG: 'a@x,c@x', ...FAST_TIMEOUT });
+  const noToken = await runAsync(sb2, ['refresh'], { FAKE_AGY_USAGE_HANG: 'a@x,c@x', ...FAST_TIMEOUT });
   const p2 = readPool(sb2);
   assert.deepEqual(['a', 'b', 'c', 'd'].map((n) => p2.quota[n]?.error_kind), ['timeout', 'no_token', 'timeout', undefined], 'b never ran agy, so it does not break the streak: c trips the run');
   assert.match(noToken.stdout, /^✗ 2 timeouts in a row · stopped at 3\/4 · 1 left on cache$/m);
   const sb3 = sandbox('pool-quota-dupes');
   seedPool(sb3, accounts4);
   const asked = path.join(sb3.root, 'dupes.jsonl');
-  await runAsync(sb3, ['accounts', 'quota', 'a', 'a', 'b', '--refresh'], { FAKE_AGY_USAGE_HANG: 'a@x', FAKE_AGY_ENV_FILE: asked, ...FAST_TIMEOUT });
+  await runAsync(sb3, ['refresh', 'a', 'a', 'b'], { FAKE_AGY_USAGE_HANG: 'a@x', FAKE_AGY_ENV_FILE: asked, ...FAST_TIMEOUT });
   assert.deepEqual(askedHomes(sb3, asked), ['a', 'b']);
 });
 
@@ -266,7 +299,7 @@ test('an agy that ignores SIGTERM is killed, and the next account starts only af
   seedPool(sb, accounts4);
   const asked = path.join(sb.root, 'kill.jsonl');
   const started = Date.now();
-  const r = await runAsync(sb, ['accounts', 'quota', '--refresh'], { FAKE_AGY_USAGE_HANG: 'b@x', FAKE_AGY_IGNORE_TERM: '1', FAKE_AGY_ENV_FILE: asked, ...FAST_TIMEOUT });
+  const r = await runAsync(sb, ['refresh'], { FAKE_AGY_USAGE_HANG: 'b@x', FAKE_AGY_IGNORE_TERM: '1', FAKE_AGY_ENV_FILE: asked, ...FAST_TIMEOUT });
   assert.equal(r.code, 0, r.stderr);
   assert.ok(Date.now() - started > 1500, 'the run waited for the SIGKILL escalation before moving on');
   assert.deepEqual(askedHomes(sb, asked), ['a', 'b', 'c', 'd']);
@@ -319,7 +352,7 @@ test('Ctrl+C ends the refresh, keeps what was fetched, leaves the rest pending, 
   const sb = sandbox('pool-quota-sigint');
   seedPool(sb, accounts4);
   const asked = path.join(sb.root, 'asked.jsonl');
-  const child = spawn(process.execPath, [COMPANION, 'accounts', 'quota', '--refresh'], {
+  const child = spawn(process.execPath, [COMPANION, 'refresh'], {
     cwd: sb.repo,
     env: { ...process.env, HOME: sb.home, USERPROFILE: sb.home, AGY_CREW_HOME: globalHomeOf(sb), AGY_BIN: FAKE_AGY, FAKE_AGY_ARGV_FILE: sb.argvFile,
       FAKE_AGY_USAGE_HANG: 'b@x', AGY_CREW_USAGE_TIMEOUT_MS: '20000', FAKE_AGY_ENV_FILE: asked },
@@ -339,12 +372,12 @@ test('Ctrl+C ends the refresh, keeps what was fetched, leaves the rest pending, 
   assert.match(stdout, /^! - +b +not refreshed/m);
 });
 
-test('quota marks the account a start window holds with *', () => {
+test('accounts list marks the account a start window holds with *', () => {
   const sb = sandbox('pool-quota-held');
   seedPool(sb, [{ name: 'a', email: 'a@x' }, { name: 'b', email: 'b@x' }], (p) => {
     p.leases.push({ id: 'h1', account: 'b', role: 'hold', pid: process.pid, job_id: null, started_at: new Date().toISOString() });
   });
-  const r = run(sb, ['accounts', 'quota']);
+  const r = run(sb, ['accounts', 'list']);
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^\* - +b +/m);
   assert.match(r.stdout, /^ {2}- +a +/m);
@@ -358,7 +391,23 @@ test('planRefresh is a pure rule', () => {
   assert.deepEqual(planRefresh(pool(['c', 'x'], 1000), names, { now }), { targets: ['c'], retry: true });
   assert.deepEqual(planRefresh(pool(['c'], RETRY_WINDOW_MS + 1), names, { now }), { targets: names, retry: false });
   assert.deepEqual(planRefresh(pool(['c'], 1000), names, { now, explicit: true }), { targets: names, retry: false });
+  assert.deepEqual(planRefresh(pool(['c'], 1000), names, { now, all: true }), { targets: names, retry: false });
   assert.deepEqual(planRefresh(pool(['x'], 1000), names, { now }), { targets: names, retry: false }, 'accounts that no longer exist do not count');
+
+  const selective = {
+    accounts: [
+      { name: 'a', last_used_at: new Date(now - 2 * 3600_000).toISOString() },
+      { name: 'b', last_used_at: new Date(now - 30 * 60_000).toISOString() },
+      { name: 'c', last_used_at: null },
+    ],
+    quota: {
+      a: { refreshed_at: new Date(now - 3600_000).toISOString(), error: null },
+      b: { refreshed_at: new Date(now - 2 * 3600_000).toISOString(), error: null },
+      c: { refreshed_at: new Date(now - STALE_REFRESH_MS).toISOString(), error: null },
+    },
+  };
+  assert.deepEqual(planRefresh(selective, names, { now }), { targets: ['b', 'c'], retry: false }, 'used since refresh or >= 7d stale');
+  assert.deepEqual(planRefresh(selective, names, { now, all: true }), { targets: names, retry: false }, '--all ignores freshness');
 });
 
 test('warmUp stops agy once the token changes instead of waiting for the print turn', async () => {

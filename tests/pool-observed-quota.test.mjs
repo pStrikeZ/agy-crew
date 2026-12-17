@@ -97,7 +97,7 @@ test('only one /usage runs at a time: a refresh behind a live lock waits for its
   fs.mkdirSync(globalHomeOf(sb), { recursive: true });
   const lock = path.join(globalHomeOf(sb), 'quota-usage.lock');
   fs.writeFileSync(lock, String(process.pid));
-  const refresh = runAsync(sb, ['accounts', 'quota', '--refresh']);
+  const refresh = runAsync(sb, ['refresh']);
   await new Promise((resolve) => setTimeout(resolve, 1500));
   assert.equal(usageCalls(sb).length, 0, 'nothing runs while the lock is held');
   assert.equal(fs.readFileSync(lock, 'utf8'), String(process.pid), 'a live owner\'s lock is left alone');
@@ -116,12 +116,12 @@ test('a dead owner\'s usage lock, or one too old for any /usage, is taken over',
   fs.mkdirSync(globalHomeOf(sb), { recursive: true });
   const lock = path.join(globalHomeOf(sb), 'quota-usage.lock');
   fs.writeFileSync(lock, '999999999');
-  assert.equal(run(sb, ['accounts', 'quota', '--refresh', 'a']).code, 0);
+  assert.equal(run(sb, ['refresh', 'a']).code, 0);
   assert.equal(usageCalls(sb).length, 1);
   fs.writeFileSync(lock, String(process.pid));
   const old = new Date(Date.now() - 6 * 60_000);
   fs.utimesSync(lock, old, old);
-  assert.equal(run(sb, ['accounts', 'quota', '--refresh', 'b']).code, 0);
+  assert.equal(run(sb, ['refresh', 'b']).code, 0);
   assert.equal(usageCalls(sb).length, 2);
 });
 
