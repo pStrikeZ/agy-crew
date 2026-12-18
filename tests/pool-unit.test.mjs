@@ -99,6 +99,12 @@ test('accountEnv isolates HOME and forces file token storage; live is untouched'
   if (process.platform === 'win32') assert.equal(env.USERPROFILE, '/pool/a/home');
   assert.equal(base.HOME, '/real');
   assert.equal(accountEnv(null, base), base);
+
+  const win = accountEnv('C:\\pool\\a\\home', { Path: 'p', UserProfile: 'C:\\Users\\real', Home: 'C:\\Users\\real' }, 'win32');
+  assert.equal(win.USERPROFILE, 'C:\\pool\\a\\home');
+  assert.equal(win.HOME, 'C:\\pool\\a\\home');
+  assert.equal('UserProfile' in win, false, 'mixed-case UserProfile is replaced instead of duplicated');
+  assert.equal('Home' in win, false, 'mixed-case Home is replaced instead of duplicated');
 });
 
 test('account names are validated and reserved words refused', () => {
@@ -304,6 +310,13 @@ test('readToken takes the email from an id_token JWT or a plain id_token_email',
     assert.equal(readToken(home).access_token, 'fake-access');
     write({ token, id_token_email: 'not an email' });
     assert.equal(readToken(home).email, null);
+
+    const unified = path.join(path.dirname(tokenPath(home)), 'antigravity-oauth-token-unified');
+    fs.writeFileSync(unified, JSON.stringify({ token: { access_token: 'unified-access', expiry: Date.now() + 60_000 }, id_token_email: 'unified@example.com' }));
+    assert.equal(readToken(home).email, 'unified@example.com');
+    assert.equal(readToken(home).access_token, 'unified-access');
+    fs.rmSync(path.join(path.dirname(tokenPath(home)), 'antigravity-oauth-token'), { force: true });
+    assert.equal(readToken(home).email, 'unified@example.com');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 

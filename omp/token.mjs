@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { accountHome, loadPool, projectCachePath, tokenPath } from './paths.mjs';
+import { accountHome, loadPool, projectCachePath, tokenPaths } from './paths.mjs';
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+$/;
 
@@ -33,14 +33,18 @@ function expiryMs(raw) {
   return null;
 }
 
-/** Raw token fields for one account, or null when the file is absent/unreadable. */
+/** Raw token fields for one account, or null when no readable token file exists. */
 export function readOmpToken(name) {
-  let json;
-  try {
-    json = JSON.parse(fs.readFileSync(tokenPath(accountHome(name)), 'utf8'));
-  } catch {
-    return null;
+  let json = null;
+  for (const file of tokenPaths(accountHome(name))) {
+    try {
+      json = JSON.parse(fs.readFileSync(file, 'utf8'));
+      break;
+    } catch {
+      // Try the next candidate filename.
+    }
   }
+  if (!json) return null;
   const token = json?.token && typeof json.token === 'object' ? json.token : {};
   const refresh = token.refresh_token || json.refresh_token;
   return {

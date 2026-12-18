@@ -255,7 +255,7 @@ review --prompt "Review the patch at /tmp/change.patch"
 **两类账号。**
 
 - **live** 是你自己的 agy 登录（`os.homedir()`，凭据可能保存在系统凭据库中）。它永远不属于账号池：`auto` 不会选它，它不会借出凭据，也不会借用别人的。只有显式传入 `--account live`，或账号池里没有任何启用的账号时，才会使用它。因此账号池为空时，行为与 0.8.0 完全一致。
-- **池账号**是以名称标识的私有 HOME 目录，位于 `~/.agy-crew/accounts/<name>/home/`，其中的 `home/.gemini/antigravity-cli/antigravity-oauth-token` 是 agy 以文件形式保存的令牌。名称需匹配 `^[a-z0-9][a-z0-9._-]{0,31}$`，`live` 和 `auto` 为保留名。账号的邮箱取自令牌中的 `id_token`，同一个邮箱不能重复添加。
+- **池账号**是以名称标识的私有 HOME 目录，位于 `~/.agy-crew/accounts/<name>/home/`，其中的 `home/.gemini/antigravity-cli/antigravity-oauth-token`（或 `antigravity-oauth-token-unified`）是 agy 以文件形式保存的令牌。名称需匹配 `^[a-z0-9][a-z0-9._-]{0,31}$`，`live` 和 `auto` 为保留名。账号的邮箱取自令牌中的 `id_token`，同一个邮箱不能重复添加。
 
 池账号的每个 agy 进程都使用自己的 HOME（Windows 上还有 `USERPROFILE`），并带上 SSH 风格的环境变量标记（`SSH_CONNECTION`、`SSH_CLIENT`、`SSH_TTY`），让 agy 把令牌存进文件，而不是系统密钥环。live 运行沿用原有环境，不做改动。
 
@@ -417,7 +417,7 @@ agy 运行期间，出借方的持有方式与以 companion 自身 pid 执行 `a
   pool.json                      全局账号池状态（schema 1）
   pool.json.lock                 更新 pool.json 时使用的锁
   accounts/<name>/home/          该账号的私有 HOME
-    .gemini/antigravity-cli/antigravity-oauth-token   文件形式的令牌（不会被打印）
+    .gemini/antigravity-cli/antigravity-oauth-token[-unified]   文件形式的令牌（不会被打印）
     .gemini/antigravity-cli/settings.json             该账号的权限设置
   enroll/<随机名>/home/          首次登录期间的暂存目录
   update-check.json              每日 npm 更新检查缓存（latest、checked_at、notified_version）

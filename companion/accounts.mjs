@@ -13,14 +13,14 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { PRODUCT } from './identity.mjs';
 import { accountEnv } from './pool/env.mjs';
-import { accountDir, accountHome, accountSettingsPath, beginSharedFiles, loadPool, poolExists, poolPaths, settleShared,
-  realHome, sharedHome, START_HOMES, startHomeMode, tokenPath, updatePool, validateAccountName, PoolError } from './pool/state.mjs';
+import { accountDir, accountHome, accountSettingsPath, beginSharedFiles, credentialPaths, hasTokenFile, loadPool, poolExists, poolPaths, settleShared,
+  realHome, sharedHome, START_HOMES, startHomeMode, TOKEN_NAMES, tokenDir, tokenPath, UNIFIED_SESSION_FLAG, updatePool, validateAccountName, PoolError } from './pool/state.mjs';
 import { accountInLoan, beginLoan, endLoan } from './pool/loans.mjs';
 import { cooledSince, holdUse, refreshQuotaLater } from './pool/after-use.mjs';
 import { recordExhaustedWindow } from './pool/lease.mjs';
 import { activeCooldown, chooseLender, DEFAULT_PARALLEL, exhaustedSnapshot, findAccount, holdOn, leasesOn, parallelOf } from './pool/select.mjs';
 import { cooldownKey, modelFamily } from './pool/results.mjs';
-import { readToken } from './pool/token.mjs';
+import { parseTokenFile, readToken } from './pool/token.mjs';
 import { planRefresh, refreshQuotas, usageTimeoutMs } from './pool/quota.mjs';
 import { formatAgo, renderCooldowns, renderQuotaTable, renderTable, renderTripNote, stateTone } from './pool/format.mjs';
 import { replaceFile } from './state-lock.mjs';
@@ -46,7 +46,7 @@ function requireAccount(pool, name) {
 
 function accountState(pool, account, now) {
   if (account.disabled) return 'disabled';
-  if (account.auth_error_at || !fs.existsSync(tokenPath(accountHome(account.name)))) return 'needs login';
+  if (account.auth_error_at || !hasTokenFile(accountHome(account.name))) return 'needs login';
   const cooling = Object.entries(pool.cooldowns).filter(([key, c]) => key.startsWith(`${account.name}|`) && Date.parse(c.retry_at) > now);
   if (cooling.length) return cooling.map(([key, c]) => `cooling ${key.split('|')[1]} until ${c.retry_at}`).join('; ');
   const hold = holdOn(pool, account.name);
@@ -153,7 +153,7 @@ function interactiveLogin(home, logDir, { agyCommand }) {
     throw new PoolError(`agy did not report file-based token storage (see ${log}); the pool needs file-backed tokens`);
   }
   const token = readToken(home);
-  if (!token) throw new PoolError(`login did not produce a token file at ${tokenPath(home)}`);
+  if (!token) throw new PoolError(`login did not produce a token file at ${tokenPath(home)} (or antigravity-oauth-token-unified)`);
   return token;
 }
 
@@ -186,11 +186,17 @@ function firstLogin(name, deps) {
 function reLogin(account, deps) {
   const home = accountHome(account.name);
   updatePool((pool) => { if (busy(pool, account.name)) throw new PoolError(`account ${account.name} is in use (lease or loan); try again when it is idle`); });
-  const token = tokenPath(home);
-  const backup = `${token}.agy-crew.login-backup`;
-  const hadToken = fs.existsSync(token);
-  if (hadToken) replaceFile(token, backup);
-  const restore = () => { fs.rmSync(token, { force: true }); if (hadToken) replaceFile(backup, token); };
+  const backups = [];
+  for (const file of credentialPaths(home)) {
+    if (!fs.existsSync(file)) continue;
+    const backup = `${file}.agy-crew.login-backup`;
+    replaceFile(file, backup);
+    backups.push([backup, file]);
+  }
+  const restore = () => {
+    for (const file of credentialPaths(home)) fs.rmSync(file, { force: true });
+    for (const [backup, file] of backups) if (fs.existsSync(backup)) replaceFile(backup, file);
+  };
   try {
     const fresh = interactiveLogin(home, accountDir(account.name), deps);
     if (account.email && fresh.email !== account.email) {
@@ -207,7 +213,7 @@ function reLogin(account, deps) {
     restore();
     throw error;
   }
-  fs.rmSync(backup, { force: true });
+  for (const [backup] of backups) fs.rmSync(backup, { force: true });
   out(`Re-login complete for ${account.name}.`);
 }
 
@@ -218,8 +224,16 @@ function findTokenFile(dir) {
     path.join(dir, '.gemini', 'antigravity-cli'), path.join(dir, 'antigravity-cli'), dir,
   ];
   for (const base of candidates) {
-    const file = path.join(base, 'antigravity-oauth-token');
-    if (fs.existsSync(file)) return { token: file, settings: path.join(base, 'settings.json') };
+    for (const name of TOKEN_NAMES) {
+      const file = path.join(base, name);
+      if (fs.existsSync(file)) {
+        return {
+          token: file,
+          unifiedSession: path.join(base, UNIFIED_SESSION_FLAG),
+          settings: path.join(base, 'settings.json'),
+        };
+      }
+    }
   }
   return null;
 }
@@ -232,14 +246,17 @@ function cmdImport(opts) {
   const real = fs.realpathSync.native(dir);
   if (real === fs.realpathSync.native(os.homedir())) throw new PoolError('refusing to import the live home: your own agy login is never pooled');
   const found = findTokenFile(dir);
-  if (!found) throw new PoolError(`no antigravity-oauth-token found under ${dir}`);
+  if (!found) throw new PoolError(`no antigravity-oauth-token or antigravity-oauth-token-unified found under ${dir}`);
   const home = accountHome(name);
   const staged = readTokenFrom(found.token);
   updatePool((pool) => {
     if (pool.accounts.some((a) => a.name === name)) throw new PoolError(`account "${name}" already exists`);
     assertUniqueEmail(pool, staged.email);
-    fs.mkdirSync(path.dirname(tokenPath(home)), { recursive: true });
-    fs.copyFileSync(found.token, tokenPath(home));
+    fs.mkdirSync(tokenDir(home), { recursive: true });
+    fs.copyFileSync(found.token, path.join(tokenDir(home), path.basename(found.token)));
+    if (fs.existsSync(found.unifiedSession)) {
+      fs.copyFileSync(found.unifiedSession, path.join(tokenDir(home), UNIFIED_SESSION_FLAG));
+    }
     if (fs.existsSync(found.settings)) fs.copyFileSync(found.settings, accountSettingsPath(home));
     pool.accounts.push(newAccountRecord(name, staged.email));
   });
@@ -247,15 +264,9 @@ function cmdImport(opts) {
 }
 
 function readTokenFrom(file) {
-  // readToken works on a HOME; mirror the layout in a scratch dir only when the source is not HOME-shaped
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), `${PRODUCT}-import-`));
-  try {
-    fs.mkdirSync(path.dirname(tokenPath(scratch)), { recursive: true });
-    fs.copyFileSync(file, tokenPath(scratch));
-    const token = readToken(scratch);
-    if (!token) throw new PoolError(`cannot read the token file ${file}`);
-    return token;
-  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+  const token = parseTokenFile(file);
+  if (!token) throw new PoolError(`cannot read the token file ${file}`);
+  return token;
 }
 
 // ---------------------------------------------------------------------------
@@ -581,7 +592,7 @@ function noQuota(pool, name, family, now) {
 function namedRefusal(pool, name) {
   const account = findAccount(pool, name);
   if (account?.disabled) return `account ${name} is disabled (accounts enable ${name})`;
-  if (account && (account.auth_error_at || !fs.existsSync(tokenPath(accountHome(name))))) {
+  if (account && (account.auth_error_at || !hasTokenFile(accountHome(name)))) {
     return `account ${name} needs login (accounts login ${name})`;
   }
   return holdRefusal(pool, name, null, process.pid, Date.now())?.message || null;

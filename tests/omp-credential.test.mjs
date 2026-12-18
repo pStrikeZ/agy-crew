@@ -40,6 +40,22 @@ test('readOmpCredential maps access, refresh, expiry, email and project', async 
   } finally { restore(); }
 });
 
+test('readOmpCredential reads antigravity-oauth-token-unified', async () => {
+  const sb = sandbox();
+  const restore = useSandboxHome(sb);
+  try {
+    seedPool(sb, [{ name: 'a', email: 'a@example.com' }]);
+    writeProject(sb, 'a');
+    fs.rmSync(tokenFileOf(sb, 'a'), { force: true });
+    const unified = path.join(path.dirname(tokenFileOf(sb, 'a')), 'antigravity-oauth-token-unified');
+    fs.writeFileSync(unified, JSON.stringify(tokenJson('a@example.com')));
+    const credential = await readOmpCredential('a');
+    assert.equal(credential.access, 'fake-access');
+    assert.equal(credential.refresh, 'fake-refresh');
+    assert.equal(credential.email, 'a@example.com');
+  } finally { restore(); }
+});
+
 test('readOmpCredential refuses a token without a refresh token', async () => {
   const sb = sandbox();
   const restore = useSandboxHome(sb);

@@ -638,3 +638,62 @@ test('help and version', () => {
     assert.equal(r.stdout, `agy-crew ${version}\nagy 1.1.13-fake\n`, arg);
   }
 });
+
+test('unified token filename works across login, re-login, import, loans and start', () => {
+  const sb = sandbox('pool-unified-token');
+  const unifiedOf = (name) => path.join(accountHomeOf(sb, name), '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified');
+
+  // Start with a legacy account, then enroll a unified-token account alongside it
+  seedPool(sb, [{ name: 'leg', email: 'leg@example.com' }]);
+  const enrolled = login(sb, 'uni', 'uni@example.com', { FAKE_AGY_TOKEN_NAME: 'antigravity-oauth-token-unified' });
+  assert.equal(enrolled.code, 0, enrolled.stderr);
+  assert.equal(emailOfToken(unifiedOf('uni')), 'uni@example.com');
+  const sessionFlagOf = (name) => path.join(accountHomeOf(sb, name), '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified-session');
+  fs.writeFileSync(sessionFlagOf('uni'), '');
+  assert.equal(list(sb).accounts.find((a) => a.name === 'uni').state, 'ready');
+
+  // Credential loan: cooling legacy borrower borrows from unified lender, then restores cleanly
+  writePool(sb, {
+    ...readPool(sb),
+    cooldowns: { [`leg|gemini`]: { retry_at: new Date(Date.now() + 3_600_000).toISOString(), reason: 'quota_exhausted' } },
+  });
+  const borrowed = run(sb, ['accounts', 'hold', 'acquire', 'leg', '--pid', String(process.pid), '--borrow', '--family', FAMILY, '--json']);
+  assert.equal(borrowed.code, 0, borrowed.stderr);
+  const { hold } = JSON.parse(borrowed.stdout);
+  assert.equal(hold.lender, 'uni');
+  assert.equal(fs.existsSync(tokenFileOf(sb, 'leg')), false, 'borrower legacy token is moved aside during loan');
+  assert.equal(emailOfToken(unifiedOf('leg')), 'uni@example.com', 'lender unified token is lent into borrower home');
+  assert.equal(fs.existsSync(sessionFlagOf('leg')), true, 'lender unified-session flag travels with the lent credential');
+  const released = run(sb, ['accounts', 'hold', 'release', hold.id]);
+  assert.equal(released.code, 0, released.stderr);
+  assert.equal(fs.existsSync(unifiedOf('leg')), false, 'lent unified token is removed from borrower home');
+  assert.equal(fs.existsSync(sessionFlagOf('leg')), false, 'lent unified-session flag is removed from borrower home');
+  assert.equal(emailOfToken(tokenFileOf(sb, 'leg')), 'leg@example.com', 'borrower legacy token is restored');
+  assert.equal(emailOfToken(unifiedOf('uni')), 'uni@example.com', 'lender unified token remains intact');
+  assert.equal(fs.existsSync(sessionFlagOf('uni')), true, 'lender unified-session flag remains intact');
+
+  // Re-login migrating from legacy to unified (and rollback on mismatch)
+  const mismatch = login(sb, 'leg', 'wrong@example.com', { FAKE_AGY_TOKEN_NAME: 'antigravity-oauth-token-unified' });
+  assert.equal(mismatch.code, 1);
+  assert.equal(fs.existsSync(unifiedOf('leg')), false, 'failed re-login removes newly written unified token');
+  assert.equal(emailOfToken(tokenFileOf(sb, 'leg')), 'leg@example.com', 'previous legacy token is restored');
+  const migrated = login(sb, 'leg', 'leg@example.com', { FAKE_AGY_TOKEN_NAME: 'antigravity-oauth-token-unified' });
+  assert.equal(migrated.code, 0, migrated.stderr);
+  assert.equal(emailOfToken(unifiedOf('leg')), 'leg@example.com');
+
+  // Import a unified token directory
+  const src = path.join(sb.root, 'uni-import');
+  const srcDir = path.join(src, '.gemini', 'antigravity-cli');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'antigravity-oauth-token-unified'), JSON.stringify(tokenJson('imp-uni@example.com')));
+  const imp = run(sb, ['accounts', 'import', 'impuni', '--home', src]);
+  assert.equal(imp.code, 0, imp.stderr);
+  assert.equal(emailOfToken(unifiedOf('impuni')), 'imp-uni@example.com');
+
+  // Shared start with a unified-token account puts it in shared home and cleans up
+  const envFile = path.join(sb.root, 'env.ndjson');
+  const started = run(sb, ['start', 'uni'], { FAKE_AGY_ENV_FILE: envFile });
+  assert.equal(started.code, 0, started.stderr);
+  assert.equal(envCalls(envFile)[0].account_email, 'uni@example.com');
+  assert.equal(fs.existsSync(path.join(sharedHomeOf(sb), '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified')), false);
+});

@@ -11,6 +11,13 @@ export const POOL_SCHEMA = 1;
 export const RESERVED_NAMES = ['live', 'auto'];
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 export const LOAN_BACKUP_NAME = '.antigravity-oauth-token.agy-crew.loan-backup';
+export const TOKEN_NAMES = ['antigravity-oauth-token-unified', 'antigravity-oauth-token'];
+export const UNIFIED_SESSION_FLAG = 'antigravity-oauth-token-unified-session';
+/** Every credential-owned file under `.gemini/antigravity-cli` that must move
+ *  together during loans, shared-home swaps and re-login backups. */
+export const CREDENTIAL_FILE_NAMES = [...TOKEN_NAMES, UNIFIED_SESSION_FLAG];
+export const loanBackupPath = (tokenFile) =>
+  path.join(path.dirname(tokenFile), `.${path.basename(tokenFile)}.agy-crew.loan-backup`);
 
 export class PoolError extends Error {}
 
@@ -29,7 +36,12 @@ export function poolPaths() {
 }
 export const accountDir = (name) => path.join(poolPaths().accountsDir, name);
 export const accountHome = (name) => path.join(accountDir(name), 'home');
-export const tokenPath = (home) => path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+export const tokenDir = (home) => path.join(home, '.gemini', 'antigravity-cli');
+export const tokenPaths = (home) => TOKEN_NAMES.map((name) => path.join(tokenDir(home), name));
+export const credentialPaths = (home) => CREDENTIAL_FILE_NAMES.map((name) => path.join(tokenDir(home), name));
+export const hasTokenFile = (home) => tokenPaths(home).some((p) => fs.existsSync(p));
+export const tokenPath = (home) =>
+  tokenPaths(home).find((p) => fs.existsSync(p)) || path.join(tokenDir(home), 'antigravity-oauth-token');
 export const accountSettingsPath = (home) => path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
 /** The Cloud Code project agy last used, which belongs to the signed-in account. */
 export const projectCachePath = (home) => path.join(home, '.gemini', 'antigravity-cli', 'cache', 'default_project_id.txt');
@@ -87,17 +99,31 @@ const copyAtomic = (from, to) => {
  *  have refreshed the lender's credential in it) goes back to the lender, the
  *  borrower's own token returns from its backup. Idempotent. */
 export function restoreLoanFiles(loan) {
-  const tb = tokenPath(accountHome(loan.borrower));
-  const tl = tokenPath(accountHome(loan.lender));
-  const backup = path.join(path.dirname(tb), LOAN_BACKUP_NAME);
-  if (fs.existsSync(tb) && fs.existsSync(path.dirname(tl))) copyAtomic(tb, tl);
-  fs.rmSync(tb, { force: true });
-  if (loan.host_had_token && fs.existsSync(backup)) replaceFile(backup, tb);
+  const borrowerHome = accountHome(loan.borrower);
+  const lenderDir = tokenDir(accountHome(loan.lender));
+  if (fs.existsSync(lenderDir)) {
+    for (const tb of credentialPaths(borrowerHome)) {
+      if (fs.existsSync(tb)) copyAtomic(tb, path.join(lenderDir, path.basename(tb)));
+    }
+  }
+  for (const tb of credentialPaths(borrowerHome)) fs.rmSync(tb, { force: true });
+  const hostTokens = Array.isArray(loan.host_tokens)
+    ? loan.host_tokens
+    : (loan.host_had_token ? ['antigravity-oauth-token'] : []);
+  for (const name of hostTokens) {
+    const tb = path.join(tokenDir(borrowerHome), name);
+    const backup = loanBackupPath(tb);
+    if (fs.existsSync(backup)) replaceFile(backup, tb);
+  }
 }
 
-/** The files a shared session takes from its account: the credential and the
- *  account's Cloud Code project. Everything else in the shared HOME stays. */
-const SHARED_FILES = [tokenPath, projectCachePath];
+/** The files a shared session takes from its account: the credential (token +
+ *  unified-session flag) and the account's Cloud Code project. Everything else
+ *  in the shared HOME stays. */
+const SHARED_FILES = [
+  ...CREDENTIAL_FILE_NAMES.map((name) => (home) => path.join(tokenDir(home), name)),
+  projectCachePath,
+];
 
 /** Put an account's credential into the HOME of a shared session and return
  *  the backups to record in `pool.shared`. The shared HOME is ours; the user's
@@ -133,10 +159,14 @@ export function settleShared(pool) {
   if (!pool.shared || pool.leases.some((l) => l.shared)) return;
   const { account, email } = pool.shared;
   const home = pool.shared.home || sharedHome();
-  const ts = tokenPath(home), ta = tokenPath(accountHome(account));
+  const accountTokenDir = tokenDir(accountHome(account));
   const token = readToken(home);
-  if (token && (!email || token.email === email) && fs.existsSync(path.dirname(ta))) copyAtomic(ts, ta);
-  fs.rmSync(ts, { force: true });
+  if (token && (!email || token.email === email) && fs.existsSync(accountTokenDir)) {
+    for (const ts of credentialPaths(home)) {
+      if (fs.existsSync(ts)) copyAtomic(ts, path.join(accountTokenDir, path.basename(ts)));
+    }
+  }
+  for (const ts of credentialPaths(home)) fs.rmSync(ts, { force: true });
   for (const { file, existed } of pool.shared.backups || []) {
     fs.rmSync(file, { force: true });
     if (existed && fs.existsSync(file + SHARED_BACKUP_SUFFIX)) replaceFile(file + SHARED_BACKUP_SUFFIX, file);

@@ -11,7 +11,7 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { PRODUCT, globalHome } from './identity.mjs';
-import { PoolError, accountHome, tokenPath, updatePool } from './pool/state.mjs';
+import { PoolError, accountHome, hasTokenFile, updatePool } from './pool/state.mjs';
 import { activeCooldown, chooseLender, exhaustedSnapshot, findAccount } from './pool/select.mjs';
 import { modelFamily } from './pool/results.mjs';
 import { readToken } from './pool/token.mjs';
@@ -79,7 +79,7 @@ function chooseForOmp(pool, requested, family, now) {
     const account = findAccount(pool, requested);
     if (!account) return { refused: `unknown account "${requested}" (see \`${PRODUCT} accounts list\`)` };
     if (account.disabled) return { refused: `account ${requested} is disabled (${PRODUCT} accounts enable ${requested})` };
-    if (account.auth_error_at || !fs.existsSync(tokenPath(accountHome(requested)))) {
+    if (account.auth_error_at || !hasTokenFile(accountHome(requested))) {
       return { refused: `account ${requested} needs login (${PRODUCT} accounts login ${requested})` };
     }
     if (pool.leases.some((lease) => lease.account === requested)) {

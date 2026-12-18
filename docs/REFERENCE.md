@@ -205,7 +205,7 @@ The account pool lets concurrent jobs run on different agy accounts and tracks q
 **Two kinds of account.**
 
 - **live** is the user's own agy login (`os.homedir()`, whose credential may sit in the OS credential store). It is never part of the pool: `auto` never picks it, it never lends a credential and never borrows one. It is used only when requested with `--account live`, or when the pool has no enabled account. An empty pool therefore behaves exactly as 0.8.0 did.
-- **Pool accounts** are named, private HOME directories at `~/.agy-crew/accounts/<name>/home/`, each holding a file-backed agy token at `home/.gemini/antigravity-cli/antigravity-oauth-token`. Names match `^[a-z0-9][a-z0-9._-]{0,31}$`; `live` and `auto` are reserved. An account's email is read from the token's `id_token`, and the same email cannot be added twice.
+- **Pool accounts** are named, private HOME directories at `~/.agy-crew/accounts/<name>/home/`, each holding a file-backed agy token at `home/.gemini/antigravity-cli/antigravity-oauth-token` (or `antigravity-oauth-token-unified`). Names match `^[a-z0-9][a-z0-9._-]{0,31}$`; `live` and `auto` are reserved. An account's email is read from the token's `id_token`, and the same email cannot be added twice.
 
 Every agy process for a pool account runs with its own HOME (and `USERPROFILE` on Windows) plus SSH-style environment markers (`SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY`) that make agy store its token in a file instead of the OS keyring. Live runs use the unchanged environment.
 
@@ -369,7 +369,7 @@ An account whose credential is on loan to a running job is skipped (the table sh
   pool.json                      global pool state (schema 1)
   pool.json.lock                 lock for pool.json updates
   accounts/<name>/home/          the account's private HOME
-    .gemini/antigravity-cli/antigravity-oauth-token   file-backed token (never printed)
+    .gemini/antigravity-cli/antigravity-oauth-token[-unified]   file-backed token (never printed)
     .gemini/antigravity-cli/settings.json             permissions for this account
   enroll/<random>/home/          staging directory during a first login
   update-check.json              daily npm update-check cache (latest, checked_at, notified_version)

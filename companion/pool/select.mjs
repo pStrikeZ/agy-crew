@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { MODEL_MISS_TTL_MS, accountHome, tokenPath } from './state.mjs';
+import { MODEL_MISS_TTL_MS, accountHome, hasTokenFile } from './state.mjs';
 import { accountInLoan } from './loans.mjs';
 import { cooldownKey, quotaPool } from './results.mjs';
 
@@ -7,7 +7,7 @@ export const findAccount = (pool, name) => pool.accounts.find((a) => a.name === 
 export const leasesOn = (pool, name) => pool.leases.filter((l) => l.account === name);
 /** A hold means a process outside agy-crew is using the account's credential. */
 export const holdOn = (pool, name) => pool.leases.find((l) => l.account === name && l.role === 'hold') || null;
-const defaultHasToken = (name) => fs.existsSync(tokenPath(accountHome(name)));
+const defaultHasToken = (name) => hasTokenFile(accountHome(name));
 
 /** How many concurrent agent-dispatched runs an account accepts; unset means one. */
 export const DEFAULT_PARALLEL = 1;

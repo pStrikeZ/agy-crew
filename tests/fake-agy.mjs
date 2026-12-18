@@ -79,13 +79,18 @@ if (argv.includes('--version')) {
 
 // Pool helpers: the account a run belongs to is whatever token lives in $HOME.
 const homeDir = process.env.HOME || process.env.USERPROFILE || '';
-const tokenFile = path.join(homeDir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+const tokenDir = path.join(homeDir, '.gemini', 'antigravity-cli');
+const tokenFile = path.join(tokenDir, process.env.FAKE_AGY_TOKEN_NAME || 'antigravity-oauth-token');
 function tokenEmail() {
-  try {
-    const json = JSON.parse(fs.readFileSync(tokenFile, 'utf8'));
-    const jwt = json.token?.id_token || json.id_token;
-    return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8')).email || null;
-  } catch { return null; }
+  for (const name of ['antigravity-oauth-token-unified', 'antigravity-oauth-token']) {
+    try {
+      const json = JSON.parse(fs.readFileSync(path.join(tokenDir, name), 'utf8'));
+      const jwt = json.token?.id_token || json.id_token;
+      if (jwt) return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8')).email || null;
+      if (json.id_token_email) return json.id_token_email;
+    } catch {}
+  }
+  return null;
 }
 if (process.env.FAKE_AGY_ENV_FILE && !argv.includes('--version')) {
   try {

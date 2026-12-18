@@ -10,7 +10,12 @@ export function globalHome() {
 }
 
 export const accountHome = (name) => path.join(globalHome(), 'accounts', name, 'home');
-export const tokenPath = (home) => path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+export const TOKEN_NAMES = ['antigravity-oauth-token-unified', 'antigravity-oauth-token'];
+export const tokenPaths = (home) =>
+  TOKEN_NAMES.map((name) => path.join(home, '.gemini', 'antigravity-cli', name));
+export const tokenPath = (home) =>
+  tokenPaths(home).find((file) => fs.existsSync(file)) ||
+  path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 export const projectCachePath = (home) =>
   path.join(home, '.gemini', 'antigravity-cli', 'cache', 'default_project_id.txt');
 
